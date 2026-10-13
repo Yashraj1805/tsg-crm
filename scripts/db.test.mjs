@@ -1,0 +1,259 @@
+// Database behaviour tests: run with `npm run test:db`.
+// Real migrations, real Postgres (PGlite), real RLS.
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { createDb, as, makeUser } from "./db-harness.mjs";
+
+let db;
+const u = {};
+
+const one = async (tx, sql, params = []) => (await tx.query(sql, params)).rows[0];
+const all = async (tx, sql, params = []) => (await tx.query(sql, params)).rows;
+const lead = (payload) => (tx) =>
+  one(tx, `select create_or_merge_lead($1::jsonb) r`, [JSON.stringify(payload)]).then((x) => x.r);
+const outcome = (leadId, code, extra = {}) => (tx) =>
+  one(tx, `select apply_call_outcome($1, 'rootle', (select id from ai_agents where name = 'Rootle AI Caller'), $2::jsonb) r`,
+    [leadId, JSON.stringify({ code, ...extra })]).then((x) => x.r);
+
+before(async () => {
+  db = await createDb();
+  u.groupAdmin = await makeUser(db, { role: "group_admin", company: null, name: "TSG Admin" });
+  u.gtAdmin = await makeUser(db, { role: "company_admin", company: "GT" });
+  u.gtLead = await makeUser(db, { role: "team_lead", company: "GT" });
+  u.gtTele1 = await makeUser(db, { role: "telecaller", company: "GT", manager: u.gtLead });
+  u.gtTele2 = await makeUser(db, { role: "telecaller", company: "GT" });
+  u.gtSc = await makeUser(db, { role: "sales_consultant", company: "GT", branch: "Dwarka Showroom" });
+  u.gtMgrDwarka = await makeUser(db, { role: "sales_manager", company: "GT", branch: "Dwarka Showroom" });
+  u.hhTele = await makeUser(db, { role: "telecaller", company: "HH" });
+  u.acrTele = await makeUser(db, { role: "telecaller", company: "ACR" });
+
+  // GT new-car handoffs go round-robin to the two telecallers.
+  await db.query(`insert into assignment_pools (company_id, pipeline_id, name)
+    select c.id, p.id, 'GT new car' from companies c join pipelines p on p.company_id = c.id
+    where c.code = 'GT' and p.kind = 'new_car'`);
+  await db.query(`insert into pool_members (pool_id, profile_id)
+    select id, unnest(array[$1::uuid, $2::uuid]) from assignment_pools where name = 'GT new car'`,
+    [u.gtTele1, u.gtTele2]);
+});
+
+test("a new lead is numbered per company and month, and goes to the AI first", async () => {
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "98100 00001", name: "Asha", source_code: "meta_lead_ads", model_name: "Fortuner" }));
+  assert.equal(r.duplicate, false);
+  assert.match(r.lead_no, /^GT-\d{4}-000001$/);
+  const l = await one(db, `select l.*, s.name stage, m.model from leads l join stages s on s.id = l.stage_id
+    left join vehicle_models m on m.id = l.interest_model_id where l.id = $1`, [r.lead_id]);
+  assert.equal(l.stage, "New");
+  assert.equal(l.handler, "ai_caller");
+  assert.equal(l.owner_id, null);
+  assert.equal(l.model, "Fortuner");
+  assert.ok(new Date(l.next_followup_at) <= new Date(), "AI should call straight away");
+  const c = await one(db, `select phone from customers where id = $1`, [l.customer_id]);
+  assert.equal(c.phone, "+919810000001");
+  const s = await one(db, `select sum(created) created, sum(created_by_ai) ai from lead_daily_stats`);
+  assert.equal(Number(s.created), 1);
+  assert.equal(Number(s.ai), 1);
+});
+
+test("a repeat enquiry is merged, not duplicated; other companies share the customer", async () => {
+  const again = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "+91-9810000001", source_code: "google_ads" }));
+  assert.equal(again.duplicate, true);
+  const l = await one(db, `select enquiry_count, customer_id from leads where id = $1`, [again.lead_id]);
+  assert.equal(l.enquiry_count, 2);
+
+  const hh = await as(db, "service", lead({ company_code: "HH", pipeline_kind: "service", phone: "09810000001", registration_no: "dl 3c ab 1234" }));
+  assert.equal(hh.duplicate, false);
+  const h = await one(db, `select customer_id, vehicle_id from leads where id = $1`, [hh.lead_id]);
+  assert.equal(h.customer_id, l.customer_id, "one customer across the group");
+  const v = await one(db, `select registration_no from vehicles where id = $1`, [h.vehicle_id]);
+  assert.equal(v.registration_no, "DL3CAB1234");
+});
+
+test("unreachable attempts retry, then close the lead as Lost / No response", async () => {
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000002" }));
+  for (let i = 1; i <= 5; i++) {
+    const o = await as(db, "service", outcome(r.lead_id, "no_answer"));
+    assert.equal(o.stage, "Not Reachable");
+  }
+  const mid = await one(db, `select attempts, next_followup_at from leads where id = $1`, [r.lead_id]);
+  assert.equal(mid.attempts, 5);
+  assert.ok(new Date(mid.next_followup_at) > new Date(), "retry is scheduled");
+
+  const last = await as(db, "service", outcome(r.lead_id, "busy"));
+  assert.equal(last.exhausted, true);
+  const l = await one(db, `select stage_category, sr.label reason, next_followup_at from leads l
+    left join stage_reasons sr on sr.id = l.stage_reason_id where l.id = $1`, [r.lead_id]);
+  assert.equal(l.stage_category, "lost");
+  assert.equal(l.reason, "No response");
+  assert.equal(l.next_followup_at, null);
+  const s = await one(db, `select sum(lost) lost from lead_daily_stats`);
+  assert.equal(Number(s.lost), 1);
+});
+
+test("a test drive booked by the AI hands the lead to a person, round-robin", async () => {
+  const a = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000003" }));
+  const b = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000004" }));
+  const oa = await as(db, "service", outcome(a.lead_id, "test_drive_booked", { summary: "Wants Hycross ZX, Sunday 11am", extracted: { model_name: "Innova Hycross", finance_required: true } }));
+  const ob = await as(db, "service", outcome(b.lead_id, "hot_lead"));
+  assert.equal(oa.handoff, true);
+  assert.equal(oa.stage, "Test Drive");
+  assert.equal(ob.handoff, true);
+
+  const rows = await all(db, `select id, owner_id, needs_human, handler, temperature, ai_summary, finance_required
+    from leads where id in ($1, $2)`, [a.lead_id, b.lead_id]);
+  for (const r of rows) {
+    assert.equal(r.needs_human, true);
+    assert.equal(r.handler, "human");
+    assert.equal(r.temperature, "hot");
+  }
+  assert.notEqual(rows[0].owner_id, rows[1].owner_id, "round-robin spreads the two");
+  assert.ok([u.gtTele1, u.gtTele2].includes(rows[0].owner_id));
+  const la = rows.find((r) => r.id === a.lead_id);
+  assert.equal(la.ai_summary, "Wants Hycross ZX, Sunday 11am");
+  assert.equal(la.finance_required, true);
+
+  const t = await one(db, `select count(*) n from tasks where lead_id = $1 and status = 'open'`, [a.lead_id]);
+  assert.equal(Number(t.n), 1);
+  const n = await one(db, `select count(*) n from notifications where profile_id = $1`, [la.owner_id]);
+  assert.ok(Number(n.n) >= 1);
+});
+
+test("do-not-call closes as junk and flags the customer", async () => {
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000005" }));
+  await as(db, "service", outcome(r.lead_id, "do_not_call"));
+  const l = await one(db, `select l.stage_category, c.dnd from leads l join customers c on c.id = l.customer_id where l.id = $1`, [r.lead_id]);
+  assert.equal(l.stage_category, "junk");
+  assert.equal(l.dnd, true);
+  const due = await as(db, "service", (tx) => all(tx, `select * from ai_due_leads(1000)`));
+  assert.ok(!due.some((d) => d.lead_id === r.lead_id));
+});
+
+test("visibility: own, team, branch, company, group, and other companies", async () => {
+  // Owned leads from the handoff test above.
+  const owned = await all(db, `select id, owner_id from leads where owner_id is not null`);
+  const t1 = owned.filter((x) => x.owner_id === u.gtTele1).length;
+  const t2 = owned.filter((x) => x.owner_id === u.gtTele2).length;
+  const gtTotal = Number((await one(db, `select count(*) n from leads l join companies c on c.id = l.company_id where c.code = 'GT'`)).n);
+  const total = Number((await one(db, `select count(*) n from leads`)).n);
+
+  const count = (who) => as(db, who, (tx) => one(tx, `select count(*) n from leads`)).then((x) => Number(x.n));
+  assert.equal(await count(u.gtTele1), t1, "telecaller sees only their own");
+  assert.equal(await count(u.gtTele2), t2);
+  assert.equal(await count(u.gtLead), t1, "team lead sees their report's");
+  assert.equal(await count(u.gtAdmin), gtTotal, "company admin sees the whole company");
+  assert.equal(await count(u.groupAdmin), total, "group admin sees everything");
+  assert.equal(await count(u.hhTele), 0, "HH telecaller owns nothing and sees no GT leads");
+  assert.equal(await count("anon"), 0);
+
+  // Branch scope.
+  const d = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "finance", phone: "9810000006", branch_name: "Dwarka Showroom" }));
+  const seenByMgr = await as(db, u.gtMgrDwarka, (tx) => all(tx, `select id from leads`));
+  assert.deepEqual(seenByMgr.map((x) => x.id), [d.lead_id]);
+});
+
+test("customers are visible to a company only once it has dealt with them", async () => {
+  await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000099" }));
+  const before = await as(db, u.acrTele, (tx) => all(tx, `select id from customers where phone = '+919810000099'`));
+  assert.equal(before.length, 0);
+  await as(db, "service", lead({ company_code: "ACR", pipeline_kind: "service", phone: "9810000099" }));
+  const after = await as(db, u.acrTele, (tx) => all(tx, `select id from customers where phone = '+919810000099'`));
+  assert.equal(after.length, 1);
+});
+
+test("people change stage and owner only through logged actions", async () => {
+  const mine = await one(db, `select id from leads where owner_id = $1 limit 1`, [u.gtTele1]);
+
+  // Details can be edited directly...
+  await as(db, u.gtTele1, (tx) => tx.query(`update leads set remarks = 'prefers evening calls', budget = 1500000 where id = $1`, [mine.id]));
+  assert.equal((await one(db, `select remarks from leads where id = $1`, [mine.id])).remarks, "prefers evening calls");
+
+  // ...but not the stage or the owner.
+  await assert.rejects(
+    as(db, u.gtTele1, (tx) => tx.query(`update leads set stage_id = (select id from stages where pipeline_id = leads.pipeline_id and name = 'Booked') where id = $1`, [mine.id])),
+    /their own actions/);
+  await assert.rejects(
+    as(db, u.gtTele1, (tx) => tx.query(`update leads set owner_id = $2 where id = $1`, [mine.id, u.gtTele2])),
+    /their own actions/);
+
+  // The logged way works and leaves a trail.
+  await as(db, u.gtTele1, (tx) => tx.query(
+    `select move_lead_stage($1, (select s.id from stages s join leads l on l.pipeline_id = s.pipeline_id where l.id = $1 and s.name = 'Booked'), null, 'Paid token')`,
+    [mine.id]));
+  const l = await one(db, `select stage_category from leads where id = $1`, [mine.id]);
+  assert.equal(l.stage_category, "won");
+  const act = await one(db, `select count(*) n from activities where lead_id = $1 and kind = 'stage_change' and actor_id = $2`, [mine.id, u.gtTele1]);
+  assert.equal(Number(act.n), 1);
+
+  // A telecaller cannot give a lead away, nor touch someone else's.
+  await assert.rejects(as(db, u.gtTele1, (tx) => tx.query(`select assign_lead($1, $2)`, [mine.id, u.gtTele2])), /yourself/);
+  await assert.rejects(as(db, u.gtTele2, (tx) => tx.query(`select log_lead_activity($1, 'note', null, 'hi')`, [mine.id])), /not found/i);
+  // The team lead can reassign.
+  await as(db, u.gtLead, (tx) => tx.query(`select assign_lead($1, $2)`, [mine.id, u.gtLead]));
+});
+
+test("the browser cannot act as an AI agent or the intake worker", async () => {
+  const any = await one(db, `select id from leads limit 1`);
+  await assert.rejects(as(db, u.gtAdmin, outcome(any.id, "hot_lead")), /permission denied/);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select process_intake_batch(10)`)), /permission denied/);
+  await assert.rejects(as(db, "anon", lead({ company_code: "GT", phone: "9810000010" })), /permission denied/);
+  // Nor create leads for another company, nor promote themselves.
+  await assert.rejects(as(db, u.hhTele, lead({ company_code: "GT", phone: "9810000011" })), /another company/);
+  const res = await as(db, u.gtTele1, (tx) => tx.query(`update profiles set role = 'group_admin' where id = $1`, [u.gtTele1]));
+  assert.equal(res.affectedRows ?? 0, 0);
+  assert.equal((await one(db, `select role from profiles where id = $1`, [u.gtTele1])).role, "telecaller");
+});
+
+test("manual entry by a telecaller can keep the lead", async () => {
+  const r = await as(db, u.gtTele2, lead({ company_code: "GT", pipeline_kind: "accessories", phone: "9810000012", owner_id: u.gtTele2 }));
+  const l = await one(db, `select owner_id, handler, created_via, created_by from leads where id = $1`, [r.lead_id]);
+  assert.equal(l.owner_id, u.gtTele2);
+  assert.equal(l.handler, "human");
+  assert.equal(l.created_via, "human");
+  assert.equal(l.created_by, u.gtTele2);
+  await assert.rejects(as(db, u.gtTele2, lead({ company_code: "GT", pipeline_kind: "finance", phone: "9810000013", owner_id: u.gtTele1 })), /yourself/);
+});
+
+test("intake queue: created, merged and failed rows", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  await db.query(`insert into intake_queue (company_id, payload) values
+    ($1, '{"phone":"9810000020","pipeline_kind":"new_car","source_code":"cardekho"}'),
+    ($1, '{"phone":"9810000020","pipeline_kind":"new_car","source_code":"carwale"}'),
+    ($1, '{"phone":"12","pipeline_kind":"new_car"}')`, [gt]);
+  const r = await as(db, "service", (tx) => one(tx, `select process_intake_batch(50) r`));
+  assert.deepEqual(r.r, { created: 1, duplicates: 1, failed: 1 });
+  const failed = await one(db, `select error from intake_queue where status = 'failed'`);
+  assert.match(failed.error, /phone/);
+});
+
+test("automation: a rule assigns walk-ins to a pool and marks them hot", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  const pool = (await one(db, `insert into assignment_pools (company_id, name) values ($1, 'Showroom floor') returning id`, [gt])).id;
+  await db.query(`insert into pool_members (pool_id, profile_id) values ($1, $2)`, [pool, u.gtSc]);
+  await db.query(`insert into automation_rules (company_id, name, trigger, conditions, actions) values
+    ($1, 'Walk-ins to the floor', 'lead_created', '{"source_codes":["walk_in"]}',
+     $2::jsonb)`, [gt, JSON.stringify([
+      { type: "assign_pool", pool_id: pool },
+      { type: "set_temperature", value: "hot" },
+      { type: "create_task", title: "Greet and qualify", due_minutes: 10 },
+    ])]);
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000030", source_code: "walk_in" }));
+  const l = await one(db, `select owner_id, temperature from leads where id = $1`, [r.lead_id]);
+  assert.equal(l.owner_id, u.gtSc);
+  assert.equal(l.temperature, "hot");
+  const t = await one(db, `select title from tasks where lead_id = $1`, [r.lead_id]);
+  assert.equal(t.title, "Greet and qualify");
+
+  // Not a walk-in: the rule does not fire.
+  const other = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000031", source_code: "google_ads" }));
+  assert.equal((await one(db, `select owner_id from leads where id = $1`, [other.lead_id])).owner_id, null);
+});
+
+test("dashboard rollups match the leads table", async () => {
+  const s = await one(db, `select sum(created) created, sum(won) won, sum(lost) lost, sum(junk) junk from lead_daily_stats`);
+  const l = await one(db, `select count(*) created,
+    count(*) filter (where stage_category = 'won') won,
+    count(*) filter (where stage_category = 'lost') lost,
+    count(*) filter (where stage_category = 'junk') junk from leads`);
+  assert.deepEqual(
+    [s.created, s.won, s.lost, s.junk].map(Number),
+    [l.created, l.won, l.lost, l.junk].map(Number));
+});
