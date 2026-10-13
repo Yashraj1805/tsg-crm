@@ -1470,20 +1470,54 @@ begin
   return jsonb_build_object('created', v_done, 'duplicates', v_dup, 'failed', v_failed);
 end $$;
 
--- AI agents' work queue: open leads an AI is handling whose follow-up is due.
-create or replace function ai_due_leads(p_limit int default 100)
+-- An AI agent's work queue: open leads it is handling whose follow-up is
+-- due. The dialer pulls this, calls, and posts each outcome back.
+create or replace function ai_due_leads(p_company uuid, p_ai_agent uuid default null, p_limit int default 100)
 returns table (lead_id uuid, lead_no text, company_id uuid, ai_agent_id uuid, phone text, full_name text,
-               kind pipeline_kind, attempts int)
+               kind pipeline_kind, pipeline text, stage text, attempts int, model text, ai_summary text)
 language sql stable security definer set search_path = public as $$
-  select l.id, l.lead_no, l.company_id, l.ai_agent_id, c.phone, c.full_name, pl.kind, l.attempts
+  select l.id, l.lead_no, l.company_id, l.ai_agent_id, c.phone, c.full_name, pl.kind, pl.name, s.name,
+         l.attempts, m.model, l.ai_summary
   from leads l
   join customers c on c.id = l.customer_id and not c.dnd
   join pipelines pl on pl.id = l.pipeline_id
-  where l.stage_category = 'open' and l.handler <> 'human' and not l.needs_human
+  join stages s on s.id = l.stage_id
+  left join vehicle_models m on m.id = l.interest_model_id
+  where l.company_id = p_company
+    and (p_ai_agent is null or l.ai_agent_id = p_ai_agent)
+    and l.stage_category = 'open' and l.handler <> 'human' and not l.needs_human
     and l.next_followup_at <= now()
   order by l.next_followup_at
-  limit p_limit
+  limit least(p_limit, 1000)
 $$;
+
+-- Excel / CSV import: one round trip per chunk instead of one per row.
+-- Each row goes through create_or_merge_lead, so duplicates merge and
+-- routing is the same as any other lead. A bad row is reported, not fatal.
+create or replace function import_leads(p_rows jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  r jsonb;
+  i int := 0;
+  v_res jsonb;
+  v_created int := 0;
+  v_dup int := 0;
+  v_errors jsonb := '[]';
+begin
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 2000 then
+    raise exception 'Send between 1 and 2000 rows per call';
+  end if;
+  for r in select * from jsonb_array_elements(p_rows) loop
+    i := i + 1;
+    begin
+      v_res := create_or_merge_lead(r);
+      if (v_res->>'duplicate')::boolean then v_dup := v_dup + 1; else v_created := v_created + 1; end if;
+    exception when others then
+      v_errors := v_errors || jsonb_build_object('row', coalesce((r->>'_row')::int, i), 'error', sqlerrm);
+    end;
+  end loop;
+  return jsonb_build_object('created', v_created, 'duplicates', v_dup, 'errors', v_errors);
+end $$;
 
 -- =====================================================================
 -- Row Level Security
@@ -1678,7 +1712,8 @@ revoke execute on function apply_call_outcome(uuid, ai_provider, uuid, jsonb) fr
 revoke execute on function handoff_lead(uuid, text, actor_type, int) from public, anon, authenticated;
 revoke execute on function run_automation(uuid, text, int) from public, anon, authenticated;
 revoke execute on function process_intake_batch(int) from public, anon, authenticated;
-revoke execute on function ai_due_leads(int) from public, anon, authenticated;
+revoke execute on function ai_due_leads(uuid, uuid, int) from public, anon, authenticated;
+revoke execute on function import_leads(jsonb) from public, anon;
 revoke execute on function bump_stat(date, uuid, uuid, uuid, text, int) from public, anon, authenticated;
 revoke execute on function pick_pool_member(uuid) from public, anon, authenticated;
 revoke execute on function next_lead_no(uuid) from public, anon, authenticated;
@@ -1689,7 +1724,8 @@ revoke execute on function create_or_merge_lead(jsonb) from public, anon;
 grant execute on function apply_call_outcome(uuid, ai_provider, uuid, jsonb) to service_role;
 grant execute on function handoff_lead(uuid, text, actor_type, int) to service_role;
 grant execute on function process_intake_batch(int) to service_role;
-grant execute on function ai_due_leads(int) to service_role;
+grant execute on function ai_due_leads(uuid, uuid, int) to service_role;
+grant execute on function import_leads(jsonb) to authenticated, service_role;
 grant execute on function ensure_activity_partitions(int) to service_role;
 grant execute on function create_or_merge_lead(jsonb) to authenticated, service_role;
 

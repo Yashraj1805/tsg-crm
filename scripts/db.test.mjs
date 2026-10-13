@@ -123,7 +123,7 @@ test("do-not-call closes as junk and flags the customer", async () => {
   const l = await one(db, `select l.stage_category, c.dnd from leads l join customers c on c.id = l.customer_id where l.id = $1`, [r.lead_id]);
   assert.equal(l.stage_category, "junk");
   assert.equal(l.dnd, true);
-  const due = await as(db, "service", (tx) => all(tx, `select * from ai_due_leads(1000)`));
+  const due = await as(db, "service", (tx) => all(tx, `select * from ai_due_leads((select id from companies where code = 'GT'), null, 1000)`));
   assert.ok(!due.some((d) => d.lead_id === r.lead_id));
 });
 
@@ -256,4 +256,26 @@ test("dashboard rollups match the leads table", async () => {
   assert.deepEqual(
     [s.created, s.won, s.lost, s.junk].map(Number),
     [l.created, l.won, l.lost, l.junk].map(Number));
+});
+
+test("Excel import: one call per chunk, bad rows reported, duplicates merged", async () => {
+  const rows = [
+    { _row: 2, company_code: "HH", pipeline_kind: "service", phone: "9810000040", name: "Ravi", registration_no: "DL8CAF0001" },
+    { _row: 3, company_code: "HH", pipeline_kind: "service", phone: "9810000040" },
+    { _row: 4, company_code: "HH", pipeline_kind: "service", phone: "not a phone" },
+    { _row: 5, company_code: "GT", pipeline_kind: "service", phone: "9810000041" },
+  ];
+  const r = await as(db, u.hhTele, (tx) => one(tx, `select import_leads($1::jsonb) r`, [JSON.stringify(rows)]));
+  assert.equal(r.r.created, 1);
+  assert.equal(r.r.duplicates, 1);
+  assert.deepEqual(r.r.errors.map((e) => e.row), [4, 5], "bad phone, and another company's row");
+});
+
+test("the AI work queue is per company and skips leads with a person", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  const due = await as(db, "service", (tx) => all(tx, `select * from ai_due_leads($1, null, 1000)`, [gt]));
+  assert.ok(due.length > 0);
+  const ids = due.map((d) => d.lead_id);
+  const wrong = await one(db, `select count(*) n from leads where id = any($1) and (company_id <> $2 or handler = 'human' or needs_human)`, [ids, gt]);
+  assert.equal(Number(wrong.n), 0);
 });
