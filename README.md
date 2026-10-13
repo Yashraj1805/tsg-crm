@@ -29,6 +29,17 @@ supabase/migrations/0001_core_schema.sql      # tables, functions, RLS
 supabase/migrations/0002_reference_data.sql   # companies, branches, pipelines, sources, models, AI rules
 ```
 
+### Demo data (demo project only, never production)
+
+```bash
+# 1. In the demo project's SQL editor, run supabase/demo/demo_helpers.sql
+# 2. In .env.local set DEMO_MODE=1 (also turns on "Simulate AI call" on the lead page)
+npm run seed:demo -- --yes
+```
+
+The seed prints the demo logins (`tsg.admin`, `gt.admin`, `gt.cre1`, `hh.sc1`, `acr.sa`, …) and one shared
+password. After seeding, drop the helper: `drop function demo_backdate_leads(int);`
+
 ### Tests
 
 ```bash

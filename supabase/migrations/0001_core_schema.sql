@@ -323,9 +323,13 @@ create table customers (
   whatsapp_opt_in boolean not null default true,
   dnd boolean not null default false,   -- do not call / message
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- Lower-cased name for prefix search: the API can filter on a column but
+  -- not on lower(full_name), and ilike can't use a btree index.
+  name_key text generated always as (lower(full_name)) stored
 );
-create index customers_name_idx on customers (lower(full_name) text_pattern_ops);
+create index customers_name_idx on customers (name_key text_pattern_ops);
+create index customers_created_idx on customers (created_at desc, id desc);
 
 create table customer_companies (
   customer_id uuid not null references customers on delete cascade,
@@ -430,6 +434,8 @@ create index leads_company_created_idx on leads (company_id, created_at desc, id
 create index leads_owner_followup_idx on leads (owner_id, next_followup_at) where stage_category = 'open';
 create index leads_owner_created_idx on leads (owner_id, created_at desc, id desc);
 create index leads_pipeline_stage_idx on leads (pipeline_id, stage_id, created_at desc) where stage_category = 'open';
+-- Board: "closed in this stage in the last 30 days".
+create index leads_pipeline_closed_idx on leads (pipeline_id, stage_id, stage_changed_at) where stage_category <> 'open';
 create index leads_handoff_idx on leads (company_id, handoff_at) where needs_human and stage_category = 'open';
 create index leads_ai_queue_idx on leads (next_followup_at) where stage_category = 'open' and handler <> 'human';
 create index leads_customer_idx on leads (customer_id);
@@ -1470,6 +1476,46 @@ begin
   return jsonb_build_object('created', v_done, 'duplicates', v_dup, 'failed', v_failed);
 end $$;
 
+-- Recomputes the dashboard rollups from the leads themselves. The triggers
+-- keep them current day to day; this is for after a bulk load or a data
+-- correction that went around them. created_by_ai is approximated as "has
+-- an AI agent", and handoffs count each lead's latest handoff only.
+create or replace function rebuild_lead_daily_stats(p_company uuid default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  delete from lead_daily_stats where p_company is null or company_id = p_company;
+
+  insert into lead_daily_stats (day, company_id, pipeline_id, source_id,
+                                created, created_by_ai, duplicates, handoffs, won, lost, junk)
+  select day, company_id, pipeline_id, source_id,
+         sum(created), sum(created_by_ai), sum(duplicates), sum(handoffs), sum(won), sum(lost), sum(junk)
+  from (
+    select ist_day(created_at) as day, company_id, pipeline_id,
+           coalesce(source_id, '00000000-0000-0000-0000-000000000000') source_id,
+           1 created, (ai_agent_id is not null)::int created_by_ai, 0 duplicates, 0 handoffs, 0 won, 0 lost, 0 junk
+    from leads where p_company is null or company_id = p_company
+    union all
+    select ist_day(closed_at), company_id, pipeline_id,
+           coalesce(source_id, '00000000-0000-0000-0000-000000000000'),
+           0, 0, 0, 0,
+           (stage_category = 'won')::int, (stage_category = 'lost')::int, (stage_category = 'junk')::int
+    from leads where closed_at is not null and (p_company is null or company_id = p_company)
+    union all
+    select ist_day(handoff_at), company_id, pipeline_id,
+           coalesce(source_id, '00000000-0000-0000-0000-000000000000'),
+           0, 0, 0, 1, 0, 0, 0
+    from leads where handoff_at is not null and (p_company is null or company_id = p_company)
+    union all
+    select ist_day(a.occurred_at), l.company_id, l.pipeline_id,
+           coalesce(l.source_id, '00000000-0000-0000-0000-000000000000'),
+           0, 0, 1, 0, 0, 0, 0
+    from activities a join leads l on l.id = a.lead_id
+    where a.kind = 'enquiry' and a.body = 'Repeat enquiry'
+      and (p_company is null or l.company_id = p_company)
+  ) x
+  group by day, company_id, pipeline_id, source_id;
+end $$;
+
 -- An AI agent's work queue: open leads it is handling whose follow-up is
 -- due. The dialer pulls this, calls, and posts each outcome back.
 create or replace function ai_due_leads(p_company uuid, p_ai_agent uuid default null, p_limit int default 100)
@@ -1714,6 +1760,7 @@ revoke execute on function run_automation(uuid, text, int) from public, anon, au
 revoke execute on function process_intake_batch(int) from public, anon, authenticated;
 revoke execute on function ai_due_leads(uuid, uuid, int) from public, anon, authenticated;
 revoke execute on function import_leads(jsonb) from public, anon;
+revoke execute on function rebuild_lead_daily_stats(uuid) from public, anon, authenticated;
 revoke execute on function bump_stat(date, uuid, uuid, uuid, text, int) from public, anon, authenticated;
 revoke execute on function pick_pool_member(uuid) from public, anon, authenticated;
 revoke execute on function next_lead_no(uuid) from public, anon, authenticated;
@@ -1726,6 +1773,7 @@ grant execute on function handoff_lead(uuid, text, actor_type, int) to service_r
 grant execute on function process_intake_batch(int) to service_role;
 grant execute on function ai_due_leads(uuid, uuid, int) to service_role;
 grant execute on function import_leads(jsonb) to authenticated, service_role;
+grant execute on function rebuild_lead_daily_stats(uuid) to service_role;
 grant execute on function ensure_activity_partitions(int) to service_role;
 grant execute on function create_or_merge_lead(jsonb) to authenticated, service_role;
 

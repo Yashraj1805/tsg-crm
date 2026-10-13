@@ -279,3 +279,28 @@ test("the AI work queue is per company and skips leads with a person", async () 
   const wrong = await one(db, `select count(*) n from leads where id = any($1) and (company_id <> $2 or handler = 'human' or needs_human)`, [ids, gt]);
   assert.equal(Number(wrong.n), 0);
 });
+
+test("rebuilding the rollups reproduces what the triggers counted", async () => {
+  const before = await all(db, `select company_id, sum(created) c, sum(won) w, sum(lost) l, sum(junk) j
+    from lead_daily_stats group by company_id order by company_id`);
+  await as(db, "service", (tx) => tx.query(`select rebuild_lead_daily_stats()`));
+  const after = await all(db, `select company_id, sum(created) c, sum(won) w, sum(lost) l, sum(junk) j
+    from lead_daily_stats group by company_id order by company_id`);
+  assert.deepEqual(after, before);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select rebuild_lead_daily_stats()`)), /permission denied/);
+});
+
+test("demo backdating spreads leads over the month and keeps the rollups right", async () => {
+  const { readFileSync } = await import("node:fs");
+  await db.exec(readFileSync(new URL("../supabase/demo/demo_helpers.sql", import.meta.url), "utf8"));
+  const n = await as(db, "service", (tx) => one(tx, `select demo_backdate_leads(30) n`));
+  assert.ok(n.n > 0);
+  const span = await one(db, `select count(distinct ist_day(created_at)) days, min(created_at) > now() - interval '31 days' ok from leads`);
+  assert.ok(Number(span.days) > 1);
+  assert.equal(span.ok, true);
+  const s = await one(db, `select sum(created) c from lead_daily_stats`);
+  const l = await one(db, `select count(*) c from leads`);
+  assert.equal(Number(s.c), Number(l.c));
+  const orphan = await one(db, `select count(*) n from activities_default`);
+  assert.equal(Number(orphan.n), 0, "every moved activity found a monthly partition");
+});

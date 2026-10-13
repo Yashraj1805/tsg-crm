@@ -75,6 +75,7 @@ export async function setActiveCompany(companyId: string) {
 }
 
 export async function changePassword(input: { password: string }): Promise<ActionResult> {
+  if (!(await getSessionUser())) return { ok: false, error: "Sign in again." };
   if (!input.password || input.password.length < 8) {
     return { ok: false, error: "Use at least 8 characters." };
   }

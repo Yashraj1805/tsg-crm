@@ -1,0 +1,81 @@
+import "server-only";
+
+import { createClient } from "@/lib/supabase/server";
+import { cursorFilter, decodeCursor, encodeCursor } from "@/lib/pagination";
+import { normalizePhone } from "@/lib/phone";
+import type { Lead } from "@/lib/types/crm";
+
+export type LeadRow = Lead & { customer: { full_name: string | null; phone: string } | null };
+
+export type LeadFilters = {
+  pipeline?: string;
+  stage?: string;
+  status?: string; // open | won | lost | junk | all
+  temp?: string;
+  handler?: string; // ai | human
+  owner?: string; // me | none | <uuid>
+  source?: string;
+  q?: string;
+  cursor?: string;
+};
+
+const UUID = /^[0-9a-f-]{36}$/i;
+export const PAGE_SIZE = 50;
+
+const LEAD_COLUMNS =
+  "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, created_at, customer:customers(full_name, phone)";
+
+/**
+ * One page of leads for the list screen.
+ *
+ * Every filter maps to an indexed column, the order is (created_at desc, id
+ * desc) and paging is by cursor, so page 1 and page 500 cost the same.
+ */
+export async function fetchLeadPage(
+  companyId: string | null,
+  userId: string,
+  f: LeadFilters
+): Promise<{ rows: LeadRow[]; next: string | null }> {
+  const supabase = await createClient();
+  let q = supabase.from("leads").select(LEAD_COLUMNS);
+
+  if (companyId) q = q.eq("company_id", companyId);
+  if (f.pipeline && UUID.test(f.pipeline)) q = q.eq("pipeline_id", f.pipeline);
+  if (f.stage && UUID.test(f.stage)) q = q.eq("stage_id", f.stage);
+  const status = f.status ?? "open";
+  if (["open", "won", "lost", "junk"].includes(status)) q = q.eq("stage_category", status);
+  if (f.temp && ["hot", "warm", "cold"].includes(f.temp)) q = q.eq("temperature", f.temp);
+  if (f.handler === "ai") q = q.neq("handler", "human");
+  if (f.handler === "human") q = q.eq("handler", "human");
+  if (f.owner === "me") q = q.eq("owner_id", userId);
+  else if (f.owner === "none") q = q.is("owner_id", null);
+  else if (f.owner && UUID.test(f.owner)) q = q.eq("owner_id", f.owner);
+  if (f.source && UUID.test(f.source)) q = q.eq("source_id", f.source);
+
+  const term = f.q?.trim();
+  if (term) {
+    const phone = normalizePhone(term);
+    if (phone) {
+      const { data: c } = await supabase.from("customers").select("id").eq("phone", phone).maybeSingle();
+      if (!c) return { rows: [], next: null };
+      q = q.eq("customer_id", c.id);
+    } else {
+      q = q.eq("lead_no", term.toUpperCase());
+    }
+  }
+
+  const cursor = decodeCursor(f.cursor);
+  if (cursor) q = q.or(cursorFilter(cursor));
+
+  const { data, error } = await q
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(PAGE_SIZE + 1);
+  if (error) throw new Error(error.message);
+
+  const rows = (data ?? []) as unknown as LeadRow[];
+  const more = rows.length > PAGE_SIZE;
+  const page = more ? rows.slice(0, PAGE_SIZE) : rows;
+  const last = page[page.length - 1];
+  return { rows: page, next: more && last ? encodeCursor({ t: last.created_at, id: last.id }) : null };
+}

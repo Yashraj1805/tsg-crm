@@ -154,16 +154,17 @@ Each provider's own result codes are mapped onto the CRM's standard outcome code
 
 ## 9. Phases
 
-### Phase 1 — Foundation and demo *(in progress)*
+### Phase 1 — Foundation and demo *(built; waiting for a Supabase project to run live)*
 - Database: everything in §5 and §6, with automated tests (`npm run test:db`). **Done.**
 - Login (username or email), role-based navigation, group admin company switcher. **Done.**
-- Dashboard (leads, AI share, handoffs, won/lost/junk, by source and stage).
-- Leads list (filters, search, keyset paging), lead detail (timeline, stage/reason, log a call, follow-up, take over / release to AI, assign, tasks).
-- Pipeline board, "Needs a person" queue, My tasks, Customers (360° view across companies).
-- Excel / CSV import with automatic column mapping (Bitrix and portal exports).
-- Settings: team and pools, pipelines and stages, sources, automation rules, AI and outcome rules, integrations (API keys).
-- API endpoints in §7, plus an **AI call simulator** so the demo shows the full AI → handoff flow before Rootle and Qcall are connected.
-- Demo data: realistic sample customers, leads and AI call histories for all three companies.
+- Dashboard (leads, AI share, handoffs, won/lost/junk, by source and pipeline; a personal view for front-line staff). **Done.**
+- Leads list (filters, search, keyset paging), lead detail (timeline, stage/reason, log a call, follow-up, take over / release to AI, assign, tasks). **Done.**
+- Pipeline board, "Needs a person" queue, My tasks, Customers (360° view across companies). **Done.**
+- Excel / CSV import with automatic column mapping (Bitrix and portal exports). **Done.**
+- Settings: team and pools, pipelines and stages, sources, automation rules, AI and outcome rules, integrations (API keys). **Done.**
+- API endpoints in §7, plus an **AI call simulator** so the demo shows the full AI → handoff flow before Rootle and Qcall are connected. **Done.**
+- Demo data: `npm run seed:demo` creates staff, pools, rules, about 1,000 leads and AI call histories for all three companies, spread over 30 days. **Done.**
+- Still to do before calling Phase 1 finished: run it on the TSG Supabase project and walk through every screen with real logins.
 
 ### Phase 2 — Go live for leads
 - Connect MCubes, Cloud Connect, Rootle, Qcall, the TSG chatbot and TSG WhatsApp. Needs each provider's API documentation.

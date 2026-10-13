@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:db": "node --test scripts/db.test.mjs",
-    "seed:demo": "node scripts/seed-demo.mjs"
+    "seed:demo": "node --env-file=.env.local scripts/seed-demo.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",
