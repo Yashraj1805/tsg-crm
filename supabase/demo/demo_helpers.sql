@@ -34,6 +34,13 @@ begin
   where x.customer_id = c.id;
 
   perform rebuild_lead_daily_stats();
+
+  delete from ai_outcome_daily;
+  insert into ai_outcome_daily (day, company_id, outcome, channel, n)
+  select ist_day(occurred_at), company_id, outcome, kind::text, count(*)
+  from activities
+  where actor_type in ('ai_caller', 'ai_chatbot') and outcome is not null
+  group by 1, 2, 3, 4;
   return n;
 end $$;
 

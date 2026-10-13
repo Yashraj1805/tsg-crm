@@ -227,6 +227,29 @@ create table ai_agents (
   created_at timestamptz not null default now()
 );
 
+-- What the AI may do on its own, per company. One row per company.
+create table ai_settings (
+  company_id uuid primary key references companies on delete cascade,
+  -- The CRM runs AI call rounds by itself (in demo: simulated calls).
+  autopilot_enabled boolean not null default false,
+  -- Outbound calls only inside this window, IST. TRAI allows 09:00-21:00.
+  calling_start time not null default '10:00',
+  calling_end time not null default '20:00',
+  round_size int not null default 50 check (round_size between 1 and 1000),
+  -- May the AI close a lead as junk (wrong number, spam) without a person?
+  ai_may_close_junk boolean not null default true,
+  -- May it close as lost (not interested, bought elsewhere)? Off by default:
+  -- a person confirms before a buyer is written off.
+  ai_may_close_lost boolean not null default false,
+  -- A handed-over lead should get a human response within this many minutes.
+  handoff_sla_minutes int not null default 15 check (handoff_sla_minutes > 0),
+  -- Said at the start of every AI call.
+  call_disclosure text not null default 'This call is from TSG and is recorded for quality and training.',
+  updated_at timestamptz not null default now(),
+  check (calling_start < calling_end),
+  check (calling_start >= '09:00' and calling_end <= '21:00')
+);
+
 create table pipelines (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references companies on delete cascade,
@@ -683,6 +706,17 @@ create table lead_daily_stats (
   primary key (day, company_id, pipeline_id, source_id)
 );
 create index lead_daily_stats_company_idx on lead_daily_stats (company_id, day);
+
+-- What AI calls and chats produced, per day and outcome code: the AI
+-- control room reads this instead of counting crores of activity rows.
+create table ai_outcome_daily (
+  day date not null,
+  company_id uuid not null references companies on delete cascade,
+  outcome text not null,
+  channel text not null,
+  n int not null default 0,
+  primary key (day, company_id, outcome, channel)
+);
 
 create or replace function ist_day(t timestamptz) returns date
 language sql immutable as $$ select (t at time zone 'Asia/Kolkata')::date $$;
@@ -1232,6 +1266,8 @@ declare
   v_handoff boolean := false;
   x jsonb := coalesce(p->'extracted', '{}');
   v_model uuid;
+  v_settings ai_settings%rowtype;
+  v_confirm text;
 begin
   select * into l from leads where id = p_lead for update;
   if not found then raise exception 'Lead not found'; end if;
@@ -1244,6 +1280,10 @@ begin
   values (l.id, l.customer_id, l.company_id, v_channel, coalesce(p->>'direction', 'outbound'),
           v_kind, p_ai_agent, p_provider, v_code, nullif(p->>'duration_sec', '')::int,
           p->>'recording_url', p->>'transcript', p->>'summary', coalesce(x, '{}'));
+
+  insert into ai_outcome_daily (day, company_id, outcome, channel, n)
+  values (ist_day(now()), l.company_id, coalesce(nullif(v_code, ''), 'unknown'), v_channel::text, 1)
+  on conflict (day, company_id, outcome, channel) do update set n = ai_outcome_daily.n + 1;
 
   -- Closed leads still get the call logged, but nothing moves.
   if l.stage_category <> 'open' then
@@ -1276,6 +1316,20 @@ begin
   elsif r.reason_label is not null then
     select id into v_reason from stage_reasons
     where stage_id = coalesce(v_stage.id, l.stage_id) and lower(label) = lower(r.reason_label);
+  end if;
+
+  -- Autonomy: may the AI close this lead on its own? If the company says
+  -- no, the lead stays where it is and goes to a person to confirm. Running
+  -- out of attempts is the retry policy, not the AI's judgement, so it
+  -- always applies.
+  if not v_exhausted and v_stage.id is not null and v_stage.category in ('lost', 'junk') then
+    select * into v_settings from ai_settings where company_id = l.company_id;
+    if (v_stage.category = 'junk' and not coalesce(v_settings.ai_may_close_junk, true))
+       or (v_stage.category = 'lost' and not coalesce(v_settings.ai_may_close_lost, false)) then
+      v_confirm := 'AI suggests closing as ' || v_stage.name || ': ' || coalesce(r.label, v_code) || '. Please confirm.';
+      v_stage := null;
+      v_reason := null;
+    end if;
   end if;
 
   v_followup := coalesce(
@@ -1313,7 +1367,10 @@ begin
 
   select * into l from leads where id = p_lead;
   if l.stage_category = 'open' and not l.needs_human then
-    if r.handoff then
+    if v_confirm is not null then
+      v_handoff := true;
+      perform handoff_lead(l.id, v_confirm, v_kind);
+    elsif r.handoff then
       v_handoff := true;
       perform handoff_lead(l.id, coalesce(r.label, 'AI requested a person'), v_kind);
     elsif v_stage.id is not null and v_stage.is_handoff then
@@ -1744,6 +1801,11 @@ create policy login_history_insert on login_history for insert to authenticated
 
 -- Dashboard rollups: company-wide numbers, for people with company scope.
 create policy lead_daily_stats_read on lead_daily_stats for select to authenticated using (
+  (select is_group_admin())
+  or (company_id = (select my_company()) and (select lead_scope()) in ('company', 'branch', 'team')));
+
+alter table ai_outcome_daily enable row level security;
+create policy ai_outcome_daily_read on ai_outcome_daily for select to authenticated using (
   (select is_group_admin())
   or (company_id = (select my_company()) and (select lead_scope()) in ('company', 'branch', 'team')));
 

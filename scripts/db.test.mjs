@@ -304,3 +304,60 @@ test("demo backdating spreads leads over the month and keeps the rollups right",
   const orphan = await one(db, `select count(*) n from activities_default`);
   assert.equal(Number(orphan.n), 0, "every moved activity found a monthly partition");
 });
+
+test("autonomy: the AI may not write off a buyer unless the company allows it", async () => {
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000050" }));
+  const o = await as(db, "service", outcome(r.lead_id, "not_interested"));
+  assert.equal(o.handoff, true, "goes to a person to confirm");
+  const l = await one(db, `select stage_category, needs_human, handoff_reason from leads where id = $1`, [r.lead_id]);
+  assert.equal(l.stage_category, "open");
+  assert.equal(l.needs_human, true);
+  assert.match(l.handoff_reason, /AI suggests closing as Lost/);
+
+  await db.query(`update ai_settings set ai_may_close_lost = true where company_id = (select id from companies where code = 'GT')`);
+  const r2 = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000051" }));
+  await as(db, "service", outcome(r2.lead_id, "not_interested"));
+  assert.equal((await one(db, `select stage_category from leads where id = $1`, [r2.lead_id])).stage_category, "lost");
+  await db.query(`update ai_settings set ai_may_close_lost = false`);
+});
+
+test("autonomy settings: admins change them, staff only read them", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  const asTele = await as(db, u.gtTele1, (tx) => tx.query(`update ai_settings set autopilot_enabled = true where company_id = $1`, [gt]));
+  assert.equal(asTele.affectedRows ?? 0, 0);
+  await as(db, u.gtAdmin, (tx) => tx.query(`update ai_settings set autopilot_enabled = true where company_id = $1`, [gt]));
+  assert.equal((await one(db, `select autopilot_enabled from ai_settings where company_id = $1`, [gt])).autopilot_enabled, true);
+  await assert.rejects(db.query(`update ai_settings set calling_end = '22:30' where company_id = $1`, [gt]), /check/);
+  const hhSeen = await as(db, u.gtTele1, (tx) => all(tx, `select company_id from ai_settings`));
+  assert.deepEqual(hhSeen.map((x) => x.company_id), [gt]);
+});
+
+test("lead score rises with buying signals and falls with unanswered calls", async () => {
+  const r = await as(db, "service", lead({ company_code: "HH", pipeline_kind: "new_car", phone: "9810000060" }));
+  const base = (await one(db, `select score from leads where id = $1`, [r.lead_id])).score;
+  await as(db, "service", outcome(r.lead_id, "interested", { extracted: { model_name: "Creta", budget: 1500000 } }));
+  const keen = (await one(db, `select score from leads where id = $1`, [r.lead_id])).score;
+  assert.ok(keen > base, `${keen} > ${base}`);
+  for (let i = 0; i < 4; i++) await as(db, "service", outcome(r.lead_id, "no_answer"));
+  const cold = (await one(db, `select score from leads where id = $1`, [r.lead_id])).score;
+  assert.ok(cold < keen, `${cold} < ${keen}`);
+  assert.ok(cold >= 0 && keen <= 100);
+});
+
+test("knowledge base is per company and only admins write it", async () => {
+  const hh = (await one(db, `select id from companies where code = 'HH'`)).id;
+  await as(db, u.hhTele, (tx) => assert.rejects(tx.query(`insert into knowledge_items (company_id, kind, title, body) values ($1, 'faq', 'x', 'y')`, [hh])));
+  await db.query(`insert into knowledge_items (company_id, kind, title, body) values ($1, 'faq', 'Timings', '10 to 7')`, [hh]);
+  assert.equal((await as(db, u.hhTele, (tx) => all(tx, `select title from knowledge_items`))).length, 1);
+  assert.equal((await as(db, u.gtTele1, (tx) => all(tx, `select title from knowledge_items`))).length, 0);
+});
+
+test("AI outcomes are counted per day for the control room, visible to managers only", async () => {
+  const r = await as(db, "service", lead({ company_code: "ACR", pipeline_kind: "service", phone: "9810000070" }));
+  const before = Number((await one(db, `select coalesce(sum(n), 0) n from ai_outcome_daily where outcome = 'appointment_booked'`)).n);
+  await as(db, "service", outcome(r.lead_id, "appointment_booked"));
+  const after = Number((await one(db, `select coalesce(sum(n), 0) n from ai_outcome_daily where outcome = 'appointment_booked'`)).n);
+  assert.equal(after, before + 1);
+  const tele = await as(db, u.acrTele, (tx) => all(tx, `select * from ai_outcome_daily`));
+  assert.equal(tele.length, 0, "own-scope staff don't see company numbers");
+});

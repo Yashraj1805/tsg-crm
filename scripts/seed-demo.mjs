@@ -180,6 +180,48 @@ async function main() {
   }
   console.log("Pools and rules: done");
 
+  // ---- Knowledge base (SAMPLE figures, clearly marked) ----------------
+  // Illustrative numbers so the chatbot demo can quote something. They are
+  // not TSG's prices: replace them with the current price list before any
+  // customer sees the bot.
+  const SAMPLE = "Sample figure for the demo; replace with the current price list.";
+  const allModels = must(await db.from("vehicle_models").select("id, company_id, model"), "models");
+  const priceSamples = {
+    GT: { Glanza: 700000, "Urban Cruiser Hyryder": 1150000, "Innova Hycross": 1950000, Fortuner: 3400000 },
+    HH: { "Grand i10 Nios": 600000, Venue: 800000, Creta: 1100000, Verna: 1100000, Alcazar: 1500000 },
+  };
+  for (const code of ["GT", "HH", "ACR"]) {
+    const cid = byCode[code].id;
+    // Seed a company's knowledge base only once.
+    const already = must(await db.from("knowledge_items").select("id").eq("company_id", cid).limit(1), "kb check");
+    if (already.length) continue;
+    const items = [];
+    for (const [model, ex] of Object.entries(priceSamples[code] ?? {})) {
+      const m = allModels.find((x) => x.company_id === cid && x.model === model);
+      if (m) items.push({ company_id: cid, kind: "price", title: `${model} (sample)`, body: SAMPLE, model_id: m.id, data: { ex_showroom: ex, on_road: Math.round(ex * 1.17) } });
+    }
+    if (code !== "ACR") {
+      items.push(
+        { company_id: cid, kind: "offer", title: "Festive offer (sample)", body: "Free accessories kit and extended warranty on selected models. Valid till Diwali.", data: {} },
+        { company_id: cid, kind: "finance", title: "Car loans (sample)", body: "Tie-ups with leading banks; up to 90% on-road funding, tenure up to 7 years.", data: {} },
+        { company_id: cid, kind: "guardrail", title: "No discounts", body: "Never offer or confirm a discount or a delivery date. Hand over to a sales consultant.", data: {} }
+      );
+    }
+    items.push(
+      { company_id: cid, kind: "service", title: "Periodic service (sample)", body: "Free pickup & drop within 10 km. Most periodic services are ready the same day.", data: {} },
+      { company_id: cid, kind: "insurance", title: "Insurance renewal (sample)", body: "Renewal with preferred insurers, cashless claims at our workshops.", data: {} },
+      { company_id: cid, kind: "faq", title: "Timings", body: "Showrooms and workshops are open 9:30 am to 7 pm, all days.", data: {} }
+    );
+    must(await db.from("knowledge_items").insert(items), "kb insert");
+  }
+  console.log("Knowledge base (sample): done");
+
+  // Autopilot on, full TRAI window, so the scheduled job has something to do.
+  must(
+    await db.from("ai_settings").update({ autopilot_enabled: true, calling_start: "09:00", calling_end: "21:00" }).neq("round_size", 0),
+    "ai settings"
+  );
+
   // ---- Leads ---------------------------------------------------------
   let made = 0;
   for (const [code, plan] of Object.entries(PLAN)) {

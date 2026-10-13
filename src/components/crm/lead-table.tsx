@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ConfigIndex } from "@/lib/crm-data";
 import type { LeadRow } from "@/lib/leads-query";
 import { displayPhone, formatDateTime, relativeTime } from "@/lib/utils";
-import { HandlerChip, StageChip, TemperatureChip } from "@/components/crm/chips";
+import { HandlerChip, ScoreBar, StageChip, TemperatureChip } from "@/components/crm/chips";
 
 /** The lead table used by the leads list and the handoff queue. */
 export function LeadTable({
@@ -26,6 +26,7 @@ export function LeadTable({
             {showCompany && <th className="px-3 py-2.5">Co.</th>}
             <th className="px-3 py-2.5">Pipeline / stage</th>
             <th className="px-3 py-2.5">Temp.</th>
+            <th className="px-3 py-2.5" title="0-100, from buying signals and how reachable they are">Score</th>
             <th className="px-3 py-2.5">Handled by</th>
             {showHandoffReason ? (
               <th className="px-3 py-2.5">Why a person</th>
@@ -69,6 +70,9 @@ export function LeadTable({
                 </td>
                 <td className="px-3 py-2.5">
                   <TemperatureChip value={l.temperature} />
+                </td>
+                <td className="px-3 py-2.5">
+                  <ScoreBar score={l.score} />
                 </td>
                 <td className="px-3 py-2.5">
                   {l.handler === "human" ? (

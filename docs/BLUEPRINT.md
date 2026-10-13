@@ -166,6 +166,30 @@ Each provider's own result codes are mapped onto the CRM's standard outcome code
 - Demo data: `npm run seed:demo` creates staff, pools, rules, about 1,000 leads and AI call histories for all three companies, spread over 30 days. **Done.**
 - Still to do before calling Phase 1 finished: run it on the TSG Supabase project and walk through every screen with real logins.
 
+### Phase 1b — AI automation, in demo mode *(built)*
+Everything runs simulated (`DEMO_MODE=1`): no Rootle, Qcall, WhatsApp or AI-model account is needed, and no customer is contacted. Each piece uses the same rules and database functions the live providers will use, so going live means connecting providers, not rebuilding.
+- **AI autopilot.** The CRM runs AI call rounds by itself (`/api/cron/ai-dispatch`, every 10 minutes):
+  - only inside the company's calling hours (within TRAI's 09:00–21:00)
+  - never calling do-not-call customers
+  - every call opens with the recording disclosure
+- **Autonomy controls** per company (AI control room):
+  - autopilot on or off, calling hours, calls per round
+  - whether the AI may close junk, and whether it may close a lead as lost (off by default: a person confirms first)
+  - the human response target for handoffs
+  - discounts, delivery dates and complaints always go to a person
+- **Knowledge base** (Settings → Knowledge base): prices, offers, finance, service, insurance, FAQs, "never say" rules and call scripts.
+  - The AI quotes only what is listed there.
+  - An expired offer stops being quoted automatically.
+- **Chatbot demo** (AI control room → Try the chatbot): type as a customer in English or Hinglish. The bot answers from the knowledge base, opens or merges the lead, logs both sides on the timeline, and hands over to a person when needed.
+- **Lead score** (0–100) on every lead, from buying signals and reachability; a "Hottest first" sort on the leads list.
+- **Next step** on every lead: what a person should do now, flagged when a handoff is past its response target.
+- **AI control room:**
+  - outcomes of AI calls (7 days, from a daily rollup)
+  - handoffs over the response target
+  - calls to listen to (too short, no summary, complaint)
+  - integration health (sources gone silent, intake failures)
+- The demo "brain" is keyword rules plus the knowledge base, kept behind one interface (`src/lib/ai/brain.ts`). A real model (e.g. Claude for chat) replaces it without changing screens or data.
+
 ### Phase 2 — Go live for leads
 - Connect MCubes, Cloud Connect, Rootle, Qcall, the TSG chatbot and TSG WhatsApp. Needs each provider's API documentation.
 - Lead intake from Meta, Google, CarDekho, CarWale, JustDial, 91Wheels and the website.

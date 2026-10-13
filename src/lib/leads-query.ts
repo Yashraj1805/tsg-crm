@@ -16,6 +16,7 @@ export type LeadFilters = {
   owner?: string; // me | none | <uuid>
   source?: string;
   q?: string;
+  sort?: string; // "score" = hottest first (top page only)
   cursor?: string;
 };
 
@@ -23,7 +24,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
 export const PAGE_SIZE = 50;
 
 const LEAD_COLUMNS =
-  "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, created_at, customer:customers(full_name, phone)";
+  "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, score, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, created_at, customer:customers(full_name, phone)";
 
 /**
  * One page of leads for the list screen.
@@ -62,6 +63,17 @@ export async function fetchLeadPage(
     } else {
       q = q.eq("lead_no", term.toUpperCase());
     }
+  }
+
+  // Hottest first: the top of the list is what matters, so one page, no cursor
+  // (served by leads_score_idx for open leads).
+  if (f.sort === "score") {
+    const { data, error } = await q
+      .order("score", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(PAGE_SIZE);
+    if (error) throw new Error(error.message);
+    return { rows: (data ?? []) as unknown as LeadRow[], next: null };
   }
 
   const cursor = decodeCursor(f.cursor);

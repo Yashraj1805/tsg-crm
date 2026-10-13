@@ -104,6 +104,10 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             </option>
           ))}
         </select>
+        <select name="sort" defaultValue={f.sort ?? ""} className={sel}>
+          <option value="">Newest first</option>
+          <option value="score">Hottest first (top 50)</option>
+        </select>
         <Button type="submit" size="sm">
           Apply
         </Button>

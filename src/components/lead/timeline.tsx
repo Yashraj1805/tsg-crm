@@ -26,8 +26,10 @@ export function Timeline({ activities, ix }: { activities: Activity[]; ix: Confi
       <ol className="space-y-4">
         {activities.map((a) => {
           const isAi = a.actor_type === "ai_caller" || a.actor_type === "ai_chatbot";
-          const who =
-            a.actor_type === "human"
+          const fromCustomer = a.meta?.from === "customer";
+          const who = fromCustomer
+            ? "Customer"
+            : a.actor_type === "human"
               ? (a.actor_id && ix.person.get(a.actor_id)?.full_name) || "A person"
               : isAi
                 ? (a.ai_agent_id && ix.ai.get(a.ai_agent_id)?.name) ||

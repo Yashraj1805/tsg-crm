@@ -8,7 +8,8 @@ import { seesTeamOrMore } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import type { Activity, Customer, Lead, Task, Vehicle } from "@/lib/types/crm";
 import { displayPhone, embed, formatDate, formatDateTime, relativeTime } from "@/lib/utils";
-import { HandlerChip, StageChip, TemperatureChip } from "@/components/crm/chips";
+import { HandlerChip, ScoreBar, StageChip, TemperatureChip } from "@/components/crm/chips";
+import { nextBestAction } from "@/lib/ai/brain";
 import { LeadActionsBar } from "@/components/lead/lead-actions-bar";
 import { StageControl } from "@/components/lead/stage-control";
 import { LogActivityForm } from "@/components/lead/log-activity-form";
@@ -34,7 +35,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const customer = embed<Customer>(data.customer)!;
   const vehicle = embed<Vehicle>(data.vehicle);
 
-  const [{ data: acts }, { data: tasks }, cfg] = await Promise.all([
+  const [{ data: acts }, { data: tasks }, cfg, { data: aiSettings }] = await Promise.all([
     supabase
       .from("activities")
       .select("*")
@@ -43,6 +44,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       .limit(100),
     supabase.from("tasks").select("*").eq("lead_id", id).order("due_at").limit(50),
     getCompanyConfig(lead.company_id),
+    supabase.from("ai_settings").select("handoff_sla_minutes").eq("company_id", lead.company_id).maybeSingle(),
   ]);
   const ix = indexConfig(cfg);
   const pipeline = ix.pipeline.get(lead.pipeline_id)!;
@@ -53,6 +55,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const pipelineHasAi = Boolean(pipeline.default_ai_agent_id);
   const teammates = cfg.staff.filter((p) => p.active && p.company_id === lead.company_id);
   const waNumber = customer.phone.replace(/^\+/, "");
+  const next = nextBestAction(lead, stage?.name ?? null, aiSettings?.handoff_sla_minutes ?? 15);
 
   return (
     <div className="space-y-6">
@@ -83,6 +86,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 <HandlerChip handler={lead.handler} label={ai?.name} />
               )}
               {customer.dnd && <span className="chip bg-red-50 text-red-700 ring-red-200">Do not call</span>}
+              <ScoreBar score={lead.score} />
             </div>
           </div>
           <div className="flex flex-col items-end gap-2">
@@ -111,6 +115,15 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             />
           </div>
         </div>
+
+        {next && (
+          <div
+            className={`mt-4 rounded-lg border p-3 text-sm ${next.urgent ? "border-red-200 bg-red-50 text-red-900" : "border-sky-200 bg-sky-50 text-sky-900"}`}
+          >
+            <span className="font-medium">Next step: </span>
+            {next.text}
+          </div>
+        )}
 
         {(lead.needs_human || lead.ai_summary) && (
           <div className="mt-4 grid gap-3 md:grid-cols-2">

@@ -56,3 +56,17 @@ export function Empty({ title, children }: { title: string; children?: React.Rea
     </div>
   );
 }
+
+/** Lead score 0-100 as a number and a short bar. */
+export function ScoreBar({ score }: { score: number | null }) {
+  if (score === null) return <span className="text-xs text-slate-400">—</span>;
+  const tone = score >= 70 ? "bg-red-500" : score >= 40 ? "bg-amber-500" : "bg-slate-300";
+  return (
+    <span className="inline-flex items-center gap-1.5" title={`Lead score ${score}/100`}>
+      <span className="w-6 text-right text-xs tabular-nums text-slate-700">{score}</span>
+      <span className="h-1.5 w-10 rounded-full bg-slate-100">
+        <span className={cn("block h-1.5 rounded-full", tone)} style={{ width: `${Math.max(4, score)}%` }} />
+      </span>
+    </span>
+  );
+}

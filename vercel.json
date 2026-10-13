@@ -1,0 +1,7 @@
+{
+  "regions": ["bom1"],
+  "crons": [
+    { "path": "/api/cron/process-intake", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/ai-dispatch", "schedule": "*/10 * * * *" }
+  ]
+}

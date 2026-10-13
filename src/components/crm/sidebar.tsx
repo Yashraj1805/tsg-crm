@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
   Bot,
+  BookOpen,
+  BrainCircuit,
   Building2,
   CheckSquare,
   Columns3,
@@ -43,6 +45,7 @@ const always = () => true;
 const MAIN: Item[] = [
   { href: "/crm", label: "Dashboard", icon: LayoutDashboard, exact: true, show: always },
   { href: "/crm/handoffs", label: "Needs a person", icon: Hand, show: (r) => worksLeads(r) || seesTeamOrMore(r) },
+  { href: "/crm/ai", label: "AI control room", icon: BrainCircuit, show: seesTeamOrMore },
   { href: "/crm/leads", label: "Leads", icon: Users, show: always },
   { href: "/crm/board", label: "Pipeline board", icon: Columns3, show: always },
   { href: "/crm/tasks", label: "My tasks", icon: CheckSquare, show: worksLeads },
@@ -61,6 +64,7 @@ const SETTINGS: Item[] = [
   { href: "/crm/settings/sources", label: "Lead sources", icon: Radio, show: isAdminRole },
   { href: "/crm/settings/automation", label: "Automation", icon: Workflow, show: isAdminRole },
   { href: "/crm/settings/ai", label: "AI & calling", icon: Bot, show: isAdminRole },
+  { href: "/crm/settings/knowledge", label: "Knowledge base", icon: BookOpen, show: isAdminRole },
   { href: "/crm/settings/integrations", label: "Integrations", icon: KeyRound, show: isAdminRole },
 ];
 
