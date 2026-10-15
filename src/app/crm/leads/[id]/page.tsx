@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { MessageCircle, Phone, Sparkles } from "lucide-react";
+import { Phone, Sparkles } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getCompanyConfig, indexConfig } from "@/lib/crm-data";
 import { seesTeamOrMore } from "@/lib/roles";
@@ -11,6 +11,7 @@ import { displayPhone, embed, formatDate, formatDateTime, relativeTime } from "@
 import { HandlerChip, ScoreBar, StageChip, TemperatureChip } from "@/components/crm/chips";
 import { nextBestAction } from "@/lib/ai/brain";
 import { LeadActionsBar } from "@/components/lead/lead-actions-bar";
+import { WhatsAppSendDialog } from "@/components/lead/whatsapp-send-dialog";
 import { StageControl } from "@/components/lead/stage-control";
 import { LogActivityForm } from "@/components/lead/log-activity-form";
 import { LeadDetailsForm } from "@/components/lead/lead-details-form";
@@ -94,14 +95,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               <a href={`tel:${customer.phone}`} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm hover:bg-slate-50">
                 <Phone className="h-4 w-4" /> {displayPhone(customer.phone)}
               </a>
-              <a
-                href={`https://wa.me/${waNumber}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm text-emerald-700 hover:bg-emerald-50"
-              >
-                <MessageCircle className="h-4 w-4" /> WhatsApp
-              </a>
+              <WhatsAppSendDialog leadId={lead.id} waNumber={waNumber} />
             </div>
             <LeadActionsBar
               leadId={lead.id}
