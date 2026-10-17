@@ -12,6 +12,8 @@ import { HandlerChip, ScoreBar, StageChip, TemperatureChip } from "@/components/
 import { nextBestAction } from "@/lib/ai/brain";
 import { LeadActionsBar } from "@/components/lead/lead-actions-bar";
 import { WhatsAppSendDialog } from "@/components/lead/whatsapp-send-dialog";
+import { WhatsAppChat } from "@/components/lead/whatsapp-chat";
+import { whatsAppConfig } from "@/lib/whatsapp/client";
 import { StageControl } from "@/components/lead/stage-control";
 import { LogActivityForm } from "@/components/lead/log-activity-form";
 import { LeadDetailsForm } from "@/components/lead/lead-details-form";
@@ -57,6 +59,12 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const teammates = cfg.staff.filter((p) => p.active && p.company_id === lead.company_id);
   const waNumber = customer.phone.replace(/^\+/, "");
   const next = nextBestAction(lead, stage?.name ?? null, aiSettings?.handoff_sla_minutes ?? 15);
+
+  const allActs = (acts ?? []) as Activity[];
+  const waMessages = allActs.filter((a) => a.kind === "whatsapp" && a.body).reverse();
+  const lastInbound = waMessages.filter((m) => m.direction === "inbound").at(-1);
+  const waConnected = Boolean(whatsAppConfig(ix.company.get(lead.company_id)?.code ?? ""));
+  const withinSession = Boolean(lastInbound && Date.now() - new Date(lastInbound.occurred_at).getTime() < 24 * 3600_000);
 
   return (
     <div className="space-y-6">
@@ -143,8 +151,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
+          <WhatsAppChat leadId={lead.id} messages={waMessages} connected={waConnected} withinSession={withinSession} />
           {lead.stage_category === "open" && <LogActivityForm leadId={lead.id} />}
-          <Timeline activities={(acts ?? []) as Activity[]} ix={ix} />
+          <Timeline activities={allActs} ix={ix} />
         </div>
 
         <div className="space-y-6">

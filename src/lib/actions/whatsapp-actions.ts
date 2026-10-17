@@ -4,7 +4,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { whatsAppConfig, listTemplates, sendTemplate, type WhatsAppTemplate } from "@/lib/whatsapp/client";
+import { whatsAppConfig, listTemplates, sendTemplate, sendText, type WhatsAppTemplate } from "@/lib/whatsapp/client";
 import type { ActionResult } from "@/lib/types/crm";
 
 const uuid = z.string().uuid();
@@ -68,6 +68,40 @@ export async function sendWhatsAppTemplate(input: z.input<typeof sendSchema>): P
     p_kind: "whatsapp",
     p_outcome: "template_sent",
     p_body: `Sent template "${template}"`,
+  });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath(`/crm/leads/${leadId}`);
+  return { ok: true };
+}
+
+const sendTextSchema = z.object({
+  leadId: uuid,
+  body: z.string().trim().min(1).max(4000),
+});
+
+/** Free-form reply inside the 24-hour window opened by the customer's last message. */
+export async function sendWhatsAppText(input: z.input<typeof sendTextSchema>): Promise<ActionResult> {
+  await requireUser();
+  const parsed = sendTextSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Write a message." };
+  const { leadId, body } = parsed.data;
+
+  const found = await leadCompanyCode(leadId);
+  if (!found) return { ok: false, error: "Lead not found." };
+  const cfg = whatsAppConfig(found.code);
+  if (!cfg) return { ok: false, error: "WhatsApp isn't connected for this company yet." };
+
+  try {
+    await sendText(cfg, { to: found.phone, body });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not send the message." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("log_lead_activity", {
+    p_lead: leadId,
+    p_kind: "whatsapp",
+    p_body: body,
   });
   if (error) return { ok: false, error: error.message };
   revalidatePath(`/crm/leads/${leadId}`);
