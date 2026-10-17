@@ -34,3 +34,7 @@ yarn-error.log*
 
 # electron desktop build output
 /dist-desktop
+supabase/.temp/
+
+.vercel
+.env*
