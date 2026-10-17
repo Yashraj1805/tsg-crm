@@ -52,6 +52,10 @@ const settingsSchema = z.object({
   ai_may_close_lost: z.boolean(),
   handoff_sla_minutes: z.number().int().min(1).max(1440),
   call_disclosure: z.string().trim().min(10).max(300),
+  stale_lead_days: z.number().int().min(1).max(90),
+  service_due_days_before: z.number().int().min(1).max(60),
+  insurance_renewal_days_before: z.number().int().min(1).max(90),
+  anniversary_template: z.string().trim().max(200).nullable(),
 });
 
 export async function updateAiSettings(companyId: string, input: z.input<typeof settingsSchema>): Promise<ActionResult> {

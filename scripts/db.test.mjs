@@ -384,3 +384,86 @@ test("AI outcomes are counted per day for the control room, visible to managers 
   const tele = await as(db, u.acrTele, (tx) => all(tx, `select * from ai_outcome_daily`));
   assert.equal(tele.length, 0, "own-scope staff don't see company numbers");
 });
+
+test("escalate_leads notifies an overdue handoff's owner once per stretch", async () => {
+  // Checked per-lead, not via the aggregate count: the demo-backdating
+  // test above already left other handed-off leads sitting in the past,
+  // so escalate_leads() legitimately processes more than this one lead.
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000080" }));
+  await as(db, "service", outcome(r.lead_id, "hot_lead"));
+  const before = await one(db, `select owner_id from leads where id = $1`, [r.lead_id]);
+  assert.ok(before.owner_id, "handoff assigns an owner");
+
+  await as(db, "service", (tx) => tx.query(`select escalate_leads()`));
+  assert.equal((await one(db, `select escalated_at from leads where id = $1`, [r.lead_id])).escalated_at, null, "not overdue yet");
+
+  await db.query(`update leads set handoff_at = now() - interval '1 hour' where id = $1`, [r.lead_id]);
+  await as(db, "service", (tx) => tx.query(`select escalate_leads()`));
+  const first = (await one(db, `select escalated_at from leads where id = $1`, [r.lead_id])).escalated_at;
+  assert.ok(first, "now overdue, so escalated");
+  // The handoff itself already notified the owner once (a different
+  // title); this checks only the escalation notification.
+  const notified = await one(db,
+    `select count(*) n from notifications where profile_id = $1 and link = '/crm/leads/' || $2 and title like 'Handoff waiting%'`,
+    [before.owner_id, r.lead_id]);
+  assert.equal(Number(notified.n), 1);
+
+  await as(db, "service", (tx) => tx.query(`select escalate_leads()`));
+  const second = (await one(db, `select escalated_at from leads where id = $1`, [r.lead_id])).escalated_at;
+  assert.deepEqual(second, first, "same stretch of silence isn't notified twice");
+});
+
+test("generate_due_campaign_leads opens one service-due lead per due date, and skips insurance for ACR", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  const acr = (await one(db, `select id from companies where code = 'ACR'`)).id;
+  const cust = await one(db, `insert into customers (full_name, phone) values ('Campaign Test', '+919810009999') returning id`);
+  await db.query(`insert into vehicles (customer_id, sold_by_company_id, next_service_due, registration_no)
+    values ($1, $2, current_date + 3, 'DL01CAMP01')`, [cust.id, gt]);
+  const acrCust = await one(db, `insert into customers (full_name, phone) values ('ACR No Insurance', '+919810009997') returning id`);
+  await db.query(`insert into vehicles (customer_id, sold_by_company_id, insurance_expiry, registration_no)
+    values ($1, $2, current_date + 5, 'DL01ACRINS') returning id`, [acrCust.id, acr]);
+
+  const res = (await as(db, "service", (tx) => one(tx, `select generate_due_campaign_leads() r`))).r;
+  assert.ok(res.service_due >= 1);
+
+  const l = await one(db, `select p.kind, ls.code from leads l
+    join pipelines p on p.id = l.pipeline_id join lead_sources ls on ls.id = l.source_id
+    where l.customer_id = $1`, [cust.id]);
+  assert.equal(l.kind, "service");
+  assert.equal(l.code, "service_due");
+
+  // ACR has no insurance pipeline, so nothing opens for that vehicle.
+  const acrLeads = await one(db, `select count(*) n from leads where customer_id = $1`, [acrCust.id]);
+  assert.equal(Number(acrLeads.n), 0);
+
+  const res2 = (await as(db, "service", (tx) => one(tx, `select generate_due_campaign_leads() r`))).r;
+  assert.equal(res2.service_due, 0, "already campaigned for this due date");
+});
+
+test("due_anniversaries respects the configured template and marks sent", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  await db.query(`update ai_settings set anniversary_template = 'purchase_anniversary' where company_id = $1`, [gt]);
+  const cust = await one(db, `insert into customers (full_name, phone) values ('Anniv Test', '+919810009998') returning id`);
+  const veh = await one(db, `insert into vehicles (customer_id, sold_by_company_id, sale_date, registration_no)
+    values ($1, $2, (current_date - interval '2 years')::date, 'DL01ANNIV1') returning id`, [cust.id, gt]);
+
+  let due = await as(db, "service", (tx) => all(tx, `select * from due_anniversaries()`));
+  let row = due.find((d) => d.vehicle_id === veh.id);
+  assert.ok(row, "today's anniversary is due");
+  assert.equal(row.template, "purchase_anniversary");
+  assert.equal(row.years, 2);
+
+  await as(db, "service", (tx) => tx.query(`select mark_anniversary_sent($1)`, [veh.id]));
+  due = await as(db, "service", (tx) => all(tx, `select * from due_anniversaries()`));
+  assert.ok(!due.some((d) => d.vehicle_id === veh.id), "won't resend this year");
+});
+
+test("send_daily_digest runs and only the service role may call these automations", async () => {
+  const res = (await as(db, "service", (tx) => one(tx, `select send_daily_digest() r`))).r;
+  assert.equal(typeof res.notified, "number");
+
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select escalate_leads()`)), /permission denied/);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select generate_due_campaign_leads()`)), /permission denied/);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select * from due_anniversaries()`)), /permission denied/);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select send_daily_digest()`)), /permission denied/);
+});
