@@ -19,6 +19,10 @@ export type AiSettings = {
   ai_may_close_lost: boolean;
   handoff_sla_minutes: number;
   call_disclosure: string;
+  stale_lead_days: number;
+  service_due_days_before: number;
+  insurance_renewal_days_before: number;
+  anniversary_template: string | null;
 };
 
 function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -129,6 +133,33 @@ export function AutopilotCard({
         <span className="text-xs text-slate-500">Said at the start of every AI call</span>
         <Textarea rows={2} value={f.call_disclosure} onChange={(e) => set("call_disclosure", e.target.value)} disabled={!canEdit} />
       </label>
+
+      <div className="space-y-3 border-t pt-3">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Proactive automations (daily)</div>
+        <div className="grid grid-cols-3 gap-2 text-sm">
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Nudge after (days quiet)</span>
+            <Input type="number" min={1} value={f.stale_lead_days} onChange={(e) => set("stale_lead_days", Number(e.target.value))} disabled={!canEdit} />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Service due, days before</span>
+            <Input type="number" min={1} value={f.service_due_days_before} onChange={(e) => set("service_due_days_before", Number(e.target.value))} disabled={!canEdit} />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Insurance, days before</span>
+            <Input type="number" min={1} value={f.insurance_renewal_days_before} onChange={(e) => set("insurance_renewal_days_before", Number(e.target.value))} disabled={!canEdit} />
+          </label>
+        </div>
+        <label className="block space-y-1 text-sm">
+          <span className="text-xs text-slate-500">Anniversary WhatsApp template (blank = off)</span>
+          <Input
+            value={f.anniversary_template ?? ""}
+            onChange={(e) => set("anniversary_template", e.target.value || null)}
+            placeholder="e.g. purchase_anniversary"
+            disabled={!canEdit}
+          />
+        </label>
+      </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         {canEdit && (
