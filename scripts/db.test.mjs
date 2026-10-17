@@ -26,6 +26,7 @@ before(async () => {
   u.gtMgrDwarka = await makeUser(db, { role: "sales_manager", company: "GT", branch: "Dwarka Showroom" });
   u.hhTele = await makeUser(db, { role: "telecaller", company: "HH" });
   u.acrTele = await makeUser(db, { role: "telecaller", company: "ACR" });
+  u.gtViewer = await makeUser(db, { role: "viewer", company: "GT" });
 
   // GT new-car handoffs go round-robin to the two telecallers.
   await db.query(`insert into assignment_pools (company_id, pipeline_id, name)
@@ -210,6 +211,28 @@ test("manual entry by a telecaller can keep the lead", async () => {
   assert.equal(l.created_via, "human");
   assert.equal(l.created_by, u.gtTele2);
   await assert.rejects(as(db, u.gtTele2, lead({ company_code: "GT", pipeline_kind: "finance", phone: "9810000013", owner_id: u.gtTele1 })), /yourself/);
+});
+
+test("read-focused roles (viewer, accounts, marketing) see the company's leads but cannot write them", async () => {
+  const gtLead = await one(db, `select l.id from leads l join companies c on c.id = l.company_id where c.code = 'GT' limit 1`);
+
+  // A viewer has company-wide read access...
+  const seen = await as(db, u.gtViewer, (tx) => one(tx, `select id from leads where id = $1`, [gtLead.id]));
+  assert.equal(seen.id, gtLead.id);
+
+  // ...but none of the write paths, even though the lead is visible to them.
+  await assert.rejects(as(db, u.gtViewer, (tx) => tx.query(`select log_lead_activity($1, 'note', null, 'hi')`, [gtLead.id])), /not allowed/i);
+  await assert.rejects(as(db, u.gtViewer, (tx) => tx.query(
+    `select move_lead_stage($1, (select s.id from stages s join leads l on l.pipeline_id = s.pipeline_id where l.id = $1 limit 1))`,
+    [gtLead.id])), /not allowed/i);
+  await assert.rejects(as(db, u.gtViewer, (tx) => tx.query(`select take_over_lead($1)`, [gtLead.id])), /not allowed/i);
+  await assert.rejects(as(db, u.gtViewer, (tx) => tx.query(`select assign_lead($1, $2)`, [gtLead.id, u.gtViewer])), /not allowed/i);
+  await assert.rejects(as(db, u.gtViewer, lead({ company_code: "GT", phone: "9810000099" })), /not allowed/i);
+
+  // Nor the plain-field update the UI otherwise allows a telecaller to make directly.
+  const res = await as(db, u.gtViewer, (tx) => tx.query(`update leads set remarks = 'should not stick' where id = $1`, [gtLead.id]));
+  assert.equal(res.affectedRows ?? 0, 0);
+  assert.notEqual((await one(db, `select remarks from leads where id = $1`, [gtLead.id])).remarks, "should not stick");
 });
 
 test("intake queue: created, merged and failed rows", async () => {
