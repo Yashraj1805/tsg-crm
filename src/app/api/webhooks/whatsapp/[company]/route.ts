@@ -3,6 +3,13 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { whatsAppConfig } from "@/lib/whatsapp/client";
 import { verifyWebhookSignature } from "@/lib/whatsapp/verify";
 import { normalizePhone } from "@/lib/phone";
+import type { PipelineKind } from "@/lib/types/crm";
+
+// ACR has no new_car pipeline (it's a repair-only workshop); GT/HH default
+// to new_car like everywhere else a pipeline_kind isn't given.
+function defaultPipelineKind(companyCode: string): PipelineKind {
+  return companyCode === "ACR" ? "service" : "new_car";
+}
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +64,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ company
   if (!companyRow) return NextResponse.json({ error: "Unknown company" }, { status: 404 });
 
   try {
-    if (evt.event === "message.received") await handleMessageReceived(admin, companyRow.id, evt);
+    if (evt.event === "message.received") await handleMessageReceived(admin, companyRow.id, code, evt);
     else if (evt.event === "chatbot.handoff") await handleChatbotHandoff(admin, companyRow.id, evt);
     // Every other subscribed event is accepted but not acted on yet.
   } catch (err) {
@@ -69,10 +76,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ company
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-async function leadForContact(admin: Admin, companyId: string, phone: string, name: string | null, conversationId?: string) {
+async function leadForContact(
+  admin: Admin,
+  companyId: string,
+  companyCode: string,
+  phone: string,
+  name: string | null,
+  conversationId?: string
+) {
   const { data, error } = await admin.rpc("create_or_merge_lead", {
     p: {
       company_id: companyId,
+      pipeline_kind: defaultPipelineKind(companyCode),
       phone,
       name: name || undefined,
       source_code: "whatsapp",
@@ -84,13 +99,13 @@ async function leadForContact(admin: Admin, companyId: string, phone: string, na
   return data as { lead_id: string; lead_no: string; duplicate: boolean };
 }
 
-async function handleMessageReceived(admin: Admin, companyId: string, evt: WhatsAppEvent) {
+async function handleMessageReceived(admin: Admin, companyId: string, companyCode: string, evt: WhatsAppEvent) {
   const contact = evt.data.contact;
   const message = evt.data.message;
   const phone = normalizePhone(contact?.phone);
   if (!phone || !message) return; // nothing we can act on
 
-  const lead = await leadForContact(admin, companyId, phone, contact?.name ?? null, evt.data.conversation_id);
+  const lead = await leadForContact(admin, companyId, companyCode, phone, contact?.name ?? null, evt.data.conversation_id);
 
   // Retries are at-least-once; skip if this message is already on the timeline.
   const { data: seen } = await admin
