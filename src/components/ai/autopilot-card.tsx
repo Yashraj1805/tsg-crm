@@ -23,6 +23,11 @@ export type AiSettings = {
   service_due_days_before: number;
   insurance_renewal_days_before: number;
   anniversary_template: string | null;
+  whatsapp_opening_template: string | null;
+  whatsapp_nudge_template: string | null;
+  whatsapp_nudge_after_hours: number;
+  whatsapp_final_template: string | null;
+  whatsapp_final_after_hours: number;
 };
 
 function Toggle({ label, hint, checked, onChange, disabled }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -159,6 +164,56 @@ export function AutopilotCard({
             disabled={!canEdit}
           />
         </label>
+      </div>
+
+      <div className="space-y-3 border-t pt-3">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          AI WhatsApp outreach (new AI-handled leads don&apos;t message first)
+        </div>
+        <label className="block space-y-1 text-sm">
+          <span className="text-xs text-slate-500">Opening template (blank = off)</span>
+          <Input
+            value={f.whatsapp_opening_template ?? ""}
+            onChange={(e) => set("whatsapp_opening_template", e.target.value || null)}
+            placeholder="e.g. acr_lead_followup"
+            disabled={!canEdit}
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Nudge template (blank = off)</span>
+            <Input
+              value={f.whatsapp_nudge_template ?? ""}
+              onChange={(e) => set("whatsapp_nudge_template", e.target.value || null)}
+              placeholder="e.g. acr_lead_followup_nudge"
+              disabled={!canEdit}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Nudge after (hours)</span>
+            <Input type="number" min={1} value={f.whatsapp_nudge_after_hours} onChange={(e) => set("whatsapp_nudge_after_hours", Number(e.target.value))} disabled={!canEdit} />
+          </label>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Final attempt template (blank = off)</span>
+            <Input
+              value={f.whatsapp_final_template ?? ""}
+              onChange={(e) => set("whatsapp_final_template", e.target.value || null)}
+              placeholder="e.g. acr_lead_followup_final"
+              disabled={!canEdit}
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-slate-500">Final after (hours)</span>
+            <Input type="number" min={1} value={f.whatsapp_final_after_hours} onChange={(e) => set("whatsapp_final_after_hours", Number(e.target.value))} disabled={!canEdit} />
+          </label>
+        </div>
+        <p className="text-xs text-slate-500">
+          No reply after the final attempt hands the lead to a person. If nudge or final is left blank, the sequence
+          simply stops after the last step that is configured — set all three to make sure unanswered leads always
+          reach a person.
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
