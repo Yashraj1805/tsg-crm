@@ -4,7 +4,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { whatsAppConfig, listTemplates, sendTemplate, sendText, type WhatsAppTemplate } from "@/lib/whatsapp/client";
+import { whatsAppConfig, listTemplates, sendTemplate, sendText, renderTemplate, type WhatsAppTemplate } from "@/lib/whatsapp/client";
 import type { ActionResult } from "@/lib/types/crm";
 
 const uuid = z.string().uuid();
@@ -56,6 +56,15 @@ export async function sendWhatsAppTemplate(input: z.input<typeof sendSchema>): P
   const cfg = whatsAppConfig(found.code);
   if (!cfg) return { ok: false, error: "WhatsApp isn't connected for this company yet." };
 
+  let body = `Sent template "${template}"`; // fallback if the template lookup below fails
+  try {
+    const templates = await listTemplates(cfg);
+    const tpl = templates.find((t) => t.name === template);
+    if (tpl) body = renderTemplate(tpl, variables);
+  } catch {
+    // Not fatal -- the fallback label still says something useful.
+  }
+
   try {
     await sendTemplate(cfg, { to: found.phone, template, variables });
   } catch (err) {
@@ -67,7 +76,7 @@ export async function sendWhatsAppTemplate(input: z.input<typeof sendSchema>): P
     p_lead: leadId,
     p_kind: "whatsapp",
     p_outcome: "template_sent",
-    p_body: `Sent template "${template}"`,
+    p_body: body,
   });
   if (error) return { ok: false, error: error.message };
   revalidatePath(`/crm/leads/${leadId}`);
