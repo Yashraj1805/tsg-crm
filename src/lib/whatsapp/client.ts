@@ -55,6 +55,11 @@ export async function listTemplates(cfg: WhatsAppConfig): Promise<WhatsAppTempla
   return r.data.filter((t) => t.status === "APPROVED");
 }
 
+/** A template's body with {{1}}, {{2}}... filled in, for showing what was actually sent. */
+export function renderTemplate(template: WhatsAppTemplate, variables?: Record<string, string>): string {
+  return template.body_text.replace(/\{\{(\d+)\}\}/g, (match, n) => variables?.[n] ?? match);
+}
+
 /** Sends an approved template — the only way to open a new chat. */
 export async function sendTemplate(
   cfg: WhatsAppConfig,

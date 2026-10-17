@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { whatsAppConfig } from "@/lib/whatsapp/client";
 import { verifyWebhookSignature } from "@/lib/whatsapp/verify";
 import { normalizePhone } from "@/lib/phone";
+import { chatbotReply } from "@/lib/ai/brain";
+import { loadKnowledge } from "@/lib/ai/autopilot";
 import type { PipelineKind } from "@/lib/types/crm";
 
 // ACR has no new_car pipeline (it's a repair-only workshop); GT/HH default
@@ -37,10 +39,13 @@ type WhatsAppEvent = {
  * Message" (its own docs warn that fires *in addition to* Message Received
  * for the same first message, which would double-process it here).
  *
- * Logging only for now: every inbound message opens/updates a lead and is
- * written to its timeline, and a chatbot handoff puts the lead in front of
- * a person. No auto-reply is sent — a person (or that platform's own bot)
- * answers the customer.
+ * Every inbound message opens/updates a lead and is written to its
+ * timeline, and is read for intent (price, test drive, finance,
+ * exchange, service, complaint...) to qualify the lead the same way a
+ * real AI call result would -- stage, temperature, extracted details --
+ * through the same apply_call_outcome every channel uses. A chatbot
+ * handoff puts the lead in front of a person. No reply is ever sent by
+ * us: that platform's own bot (or a person) answers the customer.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ company: string }> }) {
   const { company } = await params;
@@ -116,7 +121,13 @@ async function handleMessageReceived(admin: Admin, companyId: string, companyCod
     .maybeSingle();
   if (seen) return;
 
-  const { data: leadRow } = await admin.from("leads").select("customer_id").eq("id", lead.lead_id).single();
+  const { data: leadRow } = await admin
+    .from("leads")
+    .select("customer_id, interest_model_id, model:vehicle_models(model)")
+    .eq("id", lead.lead_id)
+    .single();
+  const currentModel = leadRow ? (Array.isArray(leadRow.model) ? leadRow.model[0] : leadRow.model)?.model ?? null : null;
+
   await admin.from("activities").insert({
     lead_id: lead.lead_id,
     customer_id: leadRow?.customer_id,
@@ -126,7 +137,44 @@ async function handleMessageReceived(admin: Admin, companyId: string, companyCod
     actor_type: "system",
     provider: "own_whatsapp",
     body: message.body ?? `[${message.type}]`,
-    meta: { wamid: message.wamid, conversation_id: evt.data.conversation_id },
+    meta: { wamid: message.wamid, conversation_id: evt.data.conversation_id, from: "customer" },
+  });
+  if (!message.body) return; // nothing to read intent from (an image, a sticker...)
+
+  // Reads what the customer said and, when it matches a known intent
+  // (price, test drive, finance, exchange, service, complaint...),
+  // qualifies the lead the same way a real AI call result would --
+  // stage, temperature, extracted details -- through the same
+  // apply_call_outcome every other channel uses. This never sends a
+  // reply: that platform's own bot answers the customer.
+  const [{ data: company }, { data: models }, { data: bot }, knowledge] = await Promise.all([
+    admin.from("companies").select("code, name").eq("id", companyId).single(),
+    admin.from("vehicle_models").select("model").eq("company_id", companyId).eq("on_sale", true).order("sort"),
+    admin.from("ai_agents").select("id").eq("provider", "own_whatsapp").limit(1).maybeSingle(),
+    loadKnowledge(companyId),
+  ]);
+
+  const answer = chatbotReply(message.body, {
+    company: company?.name ?? "TSG",
+    models: (models ?? []).map((m: { model: string }) => m.model),
+    knowledge,
+    currentModel,
+    isWorkshop: company?.code === "ACR",
+  });
+  if (!answer.code) return; // a greeting or small talk -- nothing to qualify yet
+
+  await admin.rpc("apply_call_outcome", {
+    p_lead: lead.lead_id,
+    p_provider: "own_whatsapp",
+    p_ai_agent: bot?.id ?? null,
+    p: {
+      code: answer.code,
+      channel: "whatsapp",
+      direction: "inbound",
+      summary: answer.summary,
+      transcript: `Customer: ${message.body}`,
+      extracted: answer.extracted ?? {},
+    },
   });
 }
 
