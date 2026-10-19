@@ -1,0 +1,207 @@
+// One-off import: HH's Bitrix24 "Capture" deals (category 15) -- lapsed
+// service customers being won back -- into the CRM's Hans Hyundai service
+// pipeline.
+//
+//   node --env-file=.env.local scripts/import-bitrix-hh-capture.mjs --limit 50
+//   node --env-file=.env.local scripts/import-bitrix-hh-capture.mjs --all --yes
+import { createClient } from "@supabase/supabase-js";
+
+const BITRIX = (process.env.BITRIX_WEBHOOK_URL || "").replace(/\/?$/, "/");
+const CATEGORY_ID = 15; // Capture
+const args = process.argv.slice(2);
+const ALL = args.includes("--all");
+const LIMIT = ALL ? Infinity : Number(args.find((a) => /^\d+$/.test(a)) ?? 50);
+
+if (!BITRIX) {
+  console.error("Set BITRIX_WEBHOOK_URL in .env.local.");
+  process.exit(1);
+}
+if (ALL && !args.includes("--yes")) {
+  console.error("Pass --yes with --all to confirm a full import.");
+  process.exit(1);
+}
+
+const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+
+async function bx(method, params) {
+  const res = await fetch(`${BITRIX}${method}.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  const json = await res.json();
+  if (json.error) throw new Error(`${method}: ${json.error_description || json.error}`);
+  return json;
+}
+
+async function enumOptionMap(fieldCode) {
+  const { result } = await bx("crm.deal.fields", {});
+  const map = {};
+  for (const item of result[fieldCode]?.items ?? []) map[item.ID] = item.VALUE;
+  return map;
+}
+
+// Bitrix stage (within category 15) -> our stage name + category. Anything
+// not listed stays in the pipeline's default "New" open stage.
+const STAGE_MAP = {
+  "C15:PREPARATION": ["Not Reachable", "open"],
+  "C15:PREPAYMENT_INVOIC": ["Follow-up", "open"],
+  "C15:EXECUTING": ["Follow-up", "open"], // "Future Follow-up" -- no distinct equivalent stage
+  "C15:WON": ["Service Done", "won"],
+  "C15:LOSE": ["Lost", "lost"],
+  "C15:DUPLICATE": ["Junk", "junk"],
+};
+
+async function fetchAllDeals(limit) {
+  const deals = [];
+  let start = 0;
+  while (deals.length < limit) {
+    const page = await bx("crm.deal.list", {
+      filter: { CATEGORY_ID },
+      select: [
+        "ID", "CONTACT_ID", "STAGE_ID",
+        "UF_CRM_1779510332730", // last service / due-ish date
+        "UF_CRM_1779687932032", // registration no (clean format in this category)
+        "UF_CRM_1779687949385", // model, plain text (not an enum ID here)
+        "UF_CRM_1780554958426", // VIN
+        "UF_CRM_1781263796203", // fuel type
+        "UF_CRM_1781265002098", // loss reason: Car Sold | Not Required Now
+      ],
+      order: { ID: "ASC" },
+      start,
+    });
+    deals.push(...page.result);
+    if (!page.next) break;
+    start = page.next;
+  }
+  return deals.slice(0, limit);
+}
+
+async function fetchContacts(ids) {
+  const byId = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const page = await bx("crm.contact.list", { filter: { ID: chunk }, select: ["ID", "NAME", "LAST_NAME", "PHONE"] });
+    for (const c of page.result) byId.set(c.ID, c);
+  }
+  return byId;
+}
+
+async function main() {
+  const { data: company } = await db.from("companies").select("id").eq("code", "HH").single();
+  const { data: pipeline } = await db.from("pipelines").select("id").eq("company_id", company.id).eq("kind", "service").single();
+  const { data: stages } = await db.from("stages").select("id, name, category").eq("pipeline_id", pipeline.id);
+  const stageByName = new Map(stages.map((s) => [s.name, s]));
+  const { data: models } = await db.from("vehicle_models").select("model").or(`company_id.eq.${company.id},company_id.is.null`);
+  const modelsByLength = [...models].sort((a, b) => b.model.length - a.model.length);
+
+  const fuelOptions = await enumOptionMap("UF_CRM_1781263796203");
+  const lossOptions = await enumOptionMap("UF_CRM_1781265002098");
+
+  console.log(`Fetching ${ALL ? "all" : LIMIT} Capture deals from Bitrix...`);
+  const deals = await fetchAllDeals(LIMIT);
+  console.log(`Got ${deals.length} deals. Fetching their contacts...`);
+  const contactIds = [...new Set(deals.map((d) => d.CONTACT_ID).filter(Boolean))];
+  const contacts = await fetchContacts(contactIds);
+
+  const rows = [];
+  const skipped = { noContact: 0, noPhone: 0 };
+  for (const d of deals) {
+    const c = contacts.get(d.CONTACT_ID);
+    if (!c) {
+      skipped.noContact++;
+      continue;
+    }
+    const phone = c.PHONE?.[0]?.VALUE;
+    if (!phone) {
+      skipped.noPhone++;
+      continue;
+    }
+    const modelText = d.UF_CRM_1779687949385 || "";
+    const matchedModel = modelsByLength.find((m) => modelText.toLowerCase().includes(m.model.toLowerCase()));
+    const fuel = fuelOptions[d.UF_CRM_1781263796203];
+    const lossReason = lossOptions[d.UF_CRM_1781265002098];
+    const note = [fuel && `Fuel: ${fuel}`, lossReason].filter(Boolean).join(" -- ");
+
+    rows.push({
+      company_code: "HH",
+      pipeline_kind: "service",
+      phone,
+      name: [c.NAME, c.LAST_NAME].filter(Boolean).join(" ") || undefined,
+      source_code: "bitrix",
+      campaign: "Capture",
+      external_ref: d.ID,
+      registration_no: d.UF_CRM_1779687932032 || undefined,
+      vehicle_make: "Hyundai",
+      model_name: matchedModel?.model || undefined,
+      remarks: note ? note.slice(0, 4000) : undefined,
+      created_via: "integration",
+      _row: d.ID,
+      _stage_id: d.STAGE_ID,
+      _vin: d.UF_CRM_1780554958426 || null,
+    });
+  }
+  console.log(`Mapped ${rows.length} rows (skipped ${skipped.noContact} with no contact, ${skipped.noPhone} with no phone).`);
+
+  let created = 0;
+  let duplicates = 0;
+  const errors = [];
+  for (let i = 0; i < rows.length; i += 500) {
+    const batch = rows.slice(i, i + 500).map(({ _row, _stage_id, _vin, ...r }) => ({ ...r, _row }));
+    const { data, error } = await db.rpc("import_leads", { p_rows: batch });
+    if (error) throw error;
+    created += data.created;
+    duplicates += data.duplicates;
+    errors.push(...data.errors);
+    console.log(`  batch ${i / 500 + 1}: +${data.created} created, +${data.duplicates} duplicates, ${data.errors.length} errors`);
+  }
+  console.log(`Imported: ${created} created, ${duplicates} merged as duplicates, ${errors.length} errors.`);
+  if (errors.length) console.log("First few errors:", errors.slice(0, 5));
+
+  console.log("Correcting stage and vehicle VIN...");
+  let stageFixed = 0;
+  let vehicleFixed = 0;
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: 10 }, async () => {
+      while (i < rows.length) {
+        const r = rows[i++];
+        const mapped = STAGE_MAP[r._stage_id];
+        if (mapped) {
+          const [stageName, category] = mapped;
+          const stage = stageByName.get(stageName);
+          if (stage) {
+            const { count } = await db
+              .from("leads")
+              .update({ stage_id: stage.id, stage_category: category }, { count: "exact" })
+              .eq("external_ref", String(r._row))
+              .eq("company_id", company.id);
+            if (count) stageFixed += count;
+          }
+        }
+        if (r._vin) {
+          const { data: found } = await db
+            .from("leads")
+            .select("vehicle_id")
+            .eq("external_ref", String(r._row))
+            .eq("company_id", company.id)
+            .limit(1);
+          const vehicle_id = found?.[0]?.vehicle_id;
+          if (vehicle_id) {
+            const { count } = await db.from("vehicles").update({ vin: r._vin }, { count: "exact" }).eq("id", vehicle_id);
+            if (count) vehicleFixed += count;
+          }
+        }
+      }
+    })
+  );
+  console.log(`Stage corrected: ${stageFixed}. Vehicle VIN set: ${vehicleFixed}.`);
+  console.log("\nDone.");
+}
+
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});
