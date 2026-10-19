@@ -56,6 +56,11 @@ const settingsSchema = z.object({
   service_due_days_before: z.number().int().min(1).max(60),
   insurance_renewal_days_before: z.number().int().min(1).max(90),
   anniversary_template: z.string().trim().max(200).nullable(),
+  whatsapp_opening_template: z.string().trim().max(200).nullable(),
+  whatsapp_nudge_template: z.string().trim().max(200).nullable(),
+  whatsapp_nudge_after_hours: z.number().int().min(1).max(240),
+  whatsapp_final_template: z.string().trim().max(200).nullable(),
+  whatsapp_final_after_hours: z.number().int().min(1).max(240),
 });
 
 export async function updateAiSettings(companyId: string, input: z.input<typeof settingsSchema>): Promise<ActionResult> {

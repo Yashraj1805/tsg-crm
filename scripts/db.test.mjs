@@ -467,3 +467,60 @@ test("send_daily_digest runs and only the service role may call these automation
   await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select * from due_anniversaries()`)), /permission denied/);
   await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select send_daily_digest()`)), /permission denied/);
 });
+
+test("due_whatsapp_outreach steps through opening -> nudge -> final -> escalate, and a reply stops it", async () => {
+  const gt = (await one(db, `select id from companies where code = 'GT'`)).id;
+  await db.query(`update ai_settings set
+      whatsapp_opening_template = 'opening_tpl', whatsapp_nudge_template = 'nudge_tpl', whatsapp_nudge_after_hours = 1,
+      whatsapp_final_template = 'final_tpl', whatsapp_final_after_hours = 1
+    where company_id = $1`, [gt]);
+
+  const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000090", name: "Outreach Test" }));
+  // AI-handled by default (new_car routes to Rootle); the outreach sequence only cares that it's AI, not which channel.
+  await db.query(`update leads set handler = 'ai_chatbot', needs_human = false where id = $1`, [r.lead_id]);
+
+  let due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  let mine = due.find((d) => d.lead_id === r.lead_id);
+  assert.equal(mine.step, "opening");
+  assert.equal(mine.template, "opening_tpl");
+
+  await as(db, "service", (tx) => tx.query(`select log_whatsapp_outreach($1, 'opening_sent', 'Hi Outreach Test...')`, [r.lead_id]));
+  due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  assert.ok(!due.some((d) => d.lead_id === r.lead_id), "not due again immediately");
+
+  // Backdate the opening send past the nudge window.
+  await db.query(`update activities set occurred_at = now() - interval '2 hours' where lead_id = $1 and outcome = 'opening_sent'`, [r.lead_id]);
+  due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  mine = due.find((d) => d.lead_id === r.lead_id);
+  assert.equal(mine.step, "nudge");
+  assert.equal(mine.template, "nudge_tpl");
+
+  await as(db, "service", (tx) => tx.query(`select log_whatsapp_outreach($1, 'nudge_sent', 'Just following up...')`, [r.lead_id]));
+  await db.query(`update activities set occurred_at = now() - interval '2 hours' where lead_id = $1 and outcome = 'nudge_sent'`, [r.lead_id]);
+  due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  mine = due.find((d) => d.lead_id === r.lead_id);
+  assert.equal(mine.step, "final");
+  assert.equal(mine.template, "final_tpl");
+
+  await as(db, "service", (tx) => tx.query(`select log_whatsapp_outreach($1, 'final_sent', 'Last attempt...')`, [r.lead_id]));
+  await db.query(`update activities set occurred_at = now() - interval '2 hours' where lead_id = $1 and outcome = 'final_sent'`, [r.lead_id]);
+  due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  mine = due.find((d) => d.lead_id === r.lead_id);
+  assert.equal(mine.step, "escalate");
+  assert.equal(mine.template, null);
+
+  // A second lead: a reply right after the opening stops the sequence.
+  const r2 = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "9810000091", name: "Replied" }));
+  await db.query(`update leads set handler = 'ai_chatbot', needs_human = false where id = $1`, [r2.lead_id]);
+  await as(db, "service", (tx) => tx.query(`select log_whatsapp_outreach($1, 'opening_sent', 'Hi Replied...')`, [r2.lead_id]));
+  await db.query(`update activities set occurred_at = now() - interval '2 hours' where lead_id = $1 and outcome = 'opening_sent'`, [r2.lead_id]);
+  const leadRow = await one(db, `select customer_id, company_id from leads where id = $1`, [r2.lead_id]);
+  await db.query(`insert into activities (lead_id, customer_id, company_id, kind, direction, actor_type, body, meta)
+    values ($1, $2, $3, 'whatsapp', 'inbound', 'system', 'Haan bolo', '{"from":"customer"}'::jsonb)`,
+    [r2.lead_id, leadRow.customer_id, leadRow.company_id]);
+  due = await as(db, "service", (tx) => all(tx, `select * from due_whatsapp_outreach()`));
+  assert.ok(!due.some((d) => d.lead_id === r2.lead_id), "a reply stops the sequence");
+
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select * from due_whatsapp_outreach()`)), /permission denied/);
+  await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select log_whatsapp_outreach($1, 'opening_sent', 'x')`, [r.lead_id])), /permission denied/);
+});
