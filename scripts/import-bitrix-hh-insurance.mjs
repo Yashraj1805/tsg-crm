@@ -152,6 +152,7 @@ async function main() {
       temperature: TEMPERATURE[d.UF_CRM_693276392FCB4] || undefined,
       remarks: note ? note.slice(0, 4000) : undefined,
       created_via: "integration",
+      skip_ai_routing: true,
       _row: d.ID,
       _stage_id: d.STAGE_ID,
       _vin: d.UF_CRM_1780554958426 || null,

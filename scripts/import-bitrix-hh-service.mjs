@@ -163,6 +163,7 @@ async function main() {
       external_ref: d.ID,
       registration_no: d.UF_CRM_REG_KEY || undefined,
       created_via: "integration",
+      skip_ai_routing: true,
       temperature: TEMPERATURE[d.UF_CRM_693276392FCB4] || undefined,
       branch_name: BRANCH[d.UF_CRM_1780982695624] || undefined,
       model_name: matchedModel?.model || undefined,
