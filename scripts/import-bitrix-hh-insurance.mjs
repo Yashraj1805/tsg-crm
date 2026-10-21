@@ -1,6 +1,8 @@
-// One-off import: HH's Bitrix24 "Insurance" deals (category 17) into the
-// CRM's Hans Hyundai insurance pipeline. Same shape as
-// import-bitrix-hh-service.mjs -- see that file for the detailed notes.
+// Import: HH's Bitrix24 "Insurance" deals (category 17) into the CRM's Hans
+// Hyundai insurance pipeline. Same shape as import-bitrix-hh-service.mjs --
+// see that file for the detailed notes. Incremental -- skips any deal
+// whose ID is already a lead's external_ref, so re-running later only
+// picks up what's new in Bitrix since the last run.
 //
 //   node --env-file=.env.local scripts/import-bitrix-hh-insurance.mjs --limit 50
 //   node --env-file=.env.local scripts/import-bitrix-hh-insurance.mjs --all --yes
@@ -44,6 +46,24 @@ async function enumOptionMap(fieldCode) {
   const map = {};
   for (const item of result[fieldCode]?.items ?? []) map[item.ID] = item.VALUE;
   return map;
+}
+
+// Every Bitrix deal ID already represented as a lead's external_ref, so a
+// re-run only processes what's new. Paginated past Supabase's 1000-row cap.
+async function existingExternalRefs(companyId, sourceId) {
+  const refs = new Set();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db
+      .from("leads")
+      .select("external_ref")
+      .eq("company_id", companyId)
+      .eq("source_id", sourceId)
+      .range(from, from + 999);
+    if (error) throw error;
+    for (const r of data) if (r.external_ref) refs.add(r.external_ref);
+    if (data.length < 1000) break;
+  }
+  return refs;
 }
 
 const TEMPERATURE = { 2865: "hot", 2867: "warm", 2869: "cold" };
@@ -102,6 +122,8 @@ async function fetchContacts(ids) {
 
 async function main() {
   const { data: company } = await db.from("companies").select("id").eq("code", "HH").single();
+  const { data: src } = await db.from("lead_sources").select("id").eq("code", "bitrix").eq("company_id", company.id).single();
+  const knownRefs = await existingExternalRefs(company.id, src.id);
   const { data: pipeline } = await db.from("pipelines").select("id").eq("company_id", company.id).eq("kind", "insurance").single();
   const { data: stages } = await db.from("stages").select("id, name, category").eq("pipeline_id", pipeline.id);
   const stageByName = new Map(stages.map((s) => [s.name, s]));
@@ -113,8 +135,9 @@ async function main() {
   const policyTypeOptions = await enumOptionMap("UF_CRM_1785843341107");
 
   console.log(`Fetching ${ALL ? "all" : LIMIT} Insurance deals from Bitrix...`);
-  const deals = await fetchAllDeals(LIMIT);
-  console.log(`Got ${deals.length} deals. Fetching their contacts...`);
+  const allDeals = await fetchAllDeals(LIMIT);
+  const deals = allDeals.filter((d) => !knownRefs.has(String(d.ID)));
+  console.log(`Got ${allDeals.length} deals, ${allDeals.length - deals.length} already imported -- ${deals.length} new. Fetching their contacts...`);
   const contactIds = [...new Set(deals.map((d) => d.CONTACT_ID).filter(Boolean))];
   const contacts = await fetchContacts(contactIds);
 
@@ -152,6 +175,7 @@ async function main() {
       temperature: TEMPERATURE[d.UF_CRM_693276392FCB4] || undefined,
       remarks: note ? note.slice(0, 4000) : undefined,
       created_via: "integration",
+      skip_ai_routing: true,
       _row: d.ID,
       _stage_id: d.STAGE_ID,
       _vin: d.UF_CRM_1780554958426 || null,
