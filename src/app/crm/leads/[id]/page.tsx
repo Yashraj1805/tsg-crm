@@ -87,6 +87,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
             </h1>
             <div className="flex flex-wrap items-center gap-2">
               {stage && <StageChip name={stage.name} category={lead.stage_category} />}
+              <span className="text-xs text-slate-400" title="Time since this lead entered its current stage">
+                {relativeTime(lead.stage_changed_at)} in stage
+              </span>
               {reason && <span className="text-xs text-slate-500">{reason.label}</span>}
               <TemperatureChip value={lead.temperature} />
               {lead.handler === "human" ? (
