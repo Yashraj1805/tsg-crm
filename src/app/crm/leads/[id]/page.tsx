@@ -12,6 +12,7 @@ import { HandlerChip, ScoreBar, StageChip, TemperatureChip } from "@/components/
 import { nextBestAction } from "@/lib/ai/brain";
 import { LeadActionsBar } from "@/components/lead/lead-actions-bar";
 import { WhatsAppSendDialog } from "@/components/lead/whatsapp-send-dialog";
+import { BolnaCallButton } from "@/components/lead/bolna-call-button";
 import { WhatsAppChat } from "@/components/lead/whatsapp-chat";
 import { whatsAppConfig } from "@/lib/whatsapp/client";
 import { StageControl } from "@/components/lead/stage-control";
@@ -104,6 +105,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
                 <Phone className="h-4 w-4" /> {displayPhone(customer.phone)}
               </a>
               <WhatsAppSendDialog leadId={lead.id} waNumber={waNumber} />
+              <BolnaCallButton leadId={lead.id} />
             </div>
             <LeadActionsBar
               leadId={lead.id}

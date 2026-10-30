@@ -17,13 +17,11 @@ function authorized(req: Request): boolean {
  * GET /api/cron/ai-dispatch — the AI autopilot's heartbeat (every few minutes).
  *
  * Authorization: Bearer <CRON_SECRET>. In demo mode it simulates each due
- * call. Live dispatch to Rootle / Qcall needs their APIs connected (Phase 2),
- * so outside demo mode it refuses rather than pretending.
+ * call. Outside demo mode, runAiRound places a real call only for leads
+ * whose AI agent is a connected Bolna agent; leads on a provider that isn't
+ * connected yet (Rootle / Qcall, Phase 2) are simply left for a later round.
  */
 export async function GET(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (process.env.DEMO_MODE !== "1") {
-    return NextResponse.json({ error: "Live AI dispatch needs Rootle / Qcall connected (Phase 2)." }, { status: 501 });
-  }
   return NextResponse.json({ rounds: await runAllAutopilots() });
 }
