@@ -3,6 +3,9 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { simulatedOutcome } from "@/lib/ai-simulator";
 import { DEMO_OUTCOMES, inCallingWindow, pickWeighted, type Knowledge } from "@/lib/ai/brain";
+import { dispatchBolnaCall } from "@/lib/bolna/dispatch";
+
+const isDemo = () => process.env.DEMO_MODE === "1";
 
 export type RoundResult = {
   company: string;
@@ -17,10 +20,14 @@ type DueLead = {
   lead_id: string;
   ai_agent_id: string | null;
   full_name: string | null;
+  phone: string;
   kind: string;
   model: string | null;
   attempts: number;
 };
+
+type AgentRow = { id: string; provider: string; config: { bolna_agent_id?: string } | null };
+type VehicleInfo = { model: string | null; registration_no: string | null; last_service_date: string | null; next_service_due: string | null };
 
 /** Knowledge the AI may quote for a company, with model names resolved. */
 export async function loadKnowledge(companyId: string): Promise<Knowledge[]> {
@@ -43,9 +50,13 @@ export async function loadKnowledge(companyId: string): Promise<Knowledge[]> {
  * "call" them.
  *
  * DEMO: the call is simulated -- a plausible result for the pipeline,
- * applied through apply_call_outcome exactly as a real Rootle / Qcall
- * webhook would be. Live, this function instead sends each lead to the
- * provider's dialer, and the results arrive later at /api/ai/outcome.
+ * applied through apply_call_outcome exactly as a real webhook would be.
+ * Live: a lead whose AI agent is a connected Bolna agent (ai_agents.config
+ * ->> 'bolna_agent_id') gets a real call placed via Bolna; its outcome
+ * isn't known yet when this returns -- it arrives later at
+ * /api/webhooks/bolna, which calls apply_call_outcome itself. A lead whose
+ * agent isn't connected (Rootle / Qcall, Phase 2) is left alone and tried
+ * again next round.
  *
  * Always respects the company's autopilot switch, its calling window and
  * round size; ai_due_leads already leaves out do-not-call customers and
@@ -76,25 +87,56 @@ export async function runAiRound(
   });
   if (error) throw new Error(error.message);
 
-  const { data: agents } = await admin.from("ai_agents").select("id, provider");
-  const providerOf = new Map((agents ?? []).map((a: { id: string; provider: string }) => [a.id, a.provider]));
+  const { data: agents } = await admin.from("ai_agents").select("id, provider, config");
+  const agentById = new Map((agents ?? []).map((a) => [a.id, a as AgentRow]));
+  const dueLeads = (due ?? []) as DueLead[];
 
-  for (const l of (due ?? []) as DueLead[]) {
-    const weights = DEMO_OUTCOMES[l.kind] ?? DEMO_OUTCOMES.default;
-    const code = pickWeighted(weights);
-    const payload = simulatedOutcome(code, { model: l.model, name: l.full_name });
-    const { data: r, error: e } = await admin.rpc("apply_call_outcome", {
-      p_lead: l.lead_id,
-      p_provider: providerOf.get(l.ai_agent_id ?? "") ?? "internal",
-      p_ai_agent: l.ai_agent_id,
-      // Every AI call opens with the company's recording disclosure.
-      p: { ...payload, transcript: payload.transcript ? `AI: ${settings.call_disclosure}\n${payload.transcript}` : null },
-    });
-    if (e) continue;
-    result.called += 1;
-    result.byOutcome[code] = (result.byOutcome[code] ?? 0) + 1;
-    if (r?.handoff) result.handoffs += 1;
-    if (r?.stage === "Lost" || r?.stage === "Junk") result.closed += 1;
+  // Only needed live: ai_due_leads doesn't carry vehicle details, and the
+  // demo path never reads them.
+  const vehicleByLead = new Map<string, VehicleInfo>();
+  if (!isDemo() && dueLeads.length) {
+    const { data: rows } = await admin
+      .from("leads")
+      .select("id, vehicle:vehicles(model, registration_no, last_service_date, next_service_due)")
+      .in("id", dueLeads.map((l) => l.lead_id));
+    for (const row of rows ?? []) {
+      const v = Array.isArray(row.vehicle) ? row.vehicle[0] : row.vehicle;
+      if (v) vehicleByLead.set(row.id, v as VehicleInfo);
+    }
+  }
+
+  for (const l of dueLeads) {
+    if (isDemo()) {
+      const weights = DEMO_OUTCOMES[l.kind] ?? DEMO_OUTCOMES.default;
+      const code = pickWeighted(weights);
+      const payload = simulatedOutcome(code, { model: l.model, name: l.full_name });
+      const { data: r, error: e } = await admin.rpc("apply_call_outcome", {
+        p_lead: l.lead_id,
+        p_provider: agentById.get(l.ai_agent_id ?? "")?.provider ?? "internal",
+        p_ai_agent: l.ai_agent_id,
+        // Every AI call opens with the company's recording disclosure.
+        p: { ...payload, transcript: payload.transcript ? `AI: ${settings.call_disclosure}\n${payload.transcript}` : null },
+      });
+      if (e) continue;
+      result.called += 1;
+      result.byOutcome[code] = (result.byOutcome[code] ?? 0) + 1;
+      if (r?.handoff) result.handoffs += 1;
+      if (r?.stage === "Lost" || r?.stage === "Junk") result.closed += 1;
+      continue;
+    }
+
+    const bolnaAgentId = l.ai_agent_id ? agentById.get(l.ai_agent_id)?.config?.bolna_agent_id : undefined;
+    if (!bolnaAgentId) continue; // not connected yet (Rootle / Qcall, Phase 2) -- stays due, retried next round
+    try {
+      await dispatchBolnaCall(admin, bolnaAgentId, {
+        id: l.lead_id,
+        customer: { full_name: l.full_name, phone: l.phone, dnd: false }, // ai_due_leads already excludes dnd customers
+        vehicle: vehicleByLead.get(l.lead_id) ?? null,
+      });
+      result.called += 1; // dispatched -- the real outcome lands later via the webhook, not here
+    } catch (err) {
+      console.error("bolna dispatch", l.lead_id, err);
+    }
   }
   return result;
 }
