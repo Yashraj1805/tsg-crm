@@ -9,6 +9,14 @@ type LeadForCall = {
   vehicle: { model: string | null; registration_no: string | null; last_service_date: string | null; next_service_due: string | null } | null;
 };
 
+/** "Good Morning/Afternoon/Evening" in IST, for the welcome message's {greeting} — calling_guardrails only allow 9am-8pm anyway. */
+function timeGreeting(): string {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(new Date()));
+  if (hour < 12) return "Good Morning";
+  if (hour < 17) return "Good Afternoon";
+  return "Good Evening";
+}
+
 /**
  * Places one real Bolna call for a lead and pushes its follow-up forward so
  * ai_due_leads doesn't re-select it while the call is still in flight — the
@@ -34,6 +42,7 @@ export async function dispatchBolnaCall(
       vehicle_reg_no: lead.vehicle?.registration_no,
       last_service_date: lead.vehicle?.last_service_date,
       next_service_due: lead.vehicle?.next_service_due,
+      greeting: timeGreeting(),
     },
   });
 
