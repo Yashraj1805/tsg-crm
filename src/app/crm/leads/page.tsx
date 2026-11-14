@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { Plus } from "lucide-react";
 import { activeCompanyId, requireUser } from "@/lib/auth";
 import { getCompanyConfig, indexConfig } from "@/lib/crm-data";
-import { fetchLeadPage, type LeadFilters } from "@/lib/leads-query";
+import { fetchLeadPage, fetchDistinctCampaigns, type LeadFilters } from "@/lib/leads-query";
 import { seesTeamOrMore } from "@/lib/roles";
 import { Button } from "@/components/ui/button";
 import { Empty, PageHeader } from "@/components/crm/chips";
@@ -20,6 +20,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const cfg = await getCompanyConfig(companyId);
   const ix = indexConfig(cfg);
   const { rows, next } = await fetchLeadPage(companyId, s.id, f);
+  const campaigns = await fetchDistinctCampaigns(companyId);
 
   const pipeline = f.pipeline ? ix.pipeline.get(f.pipeline) : undefined;
   const nextHref = next ? `?${new URLSearchParams({ ...stripEmpty(f), cursor: next })}` : null;
@@ -101,6 +102,14 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <option key={src.id} value={src.id}>
               {companyId ? "" : `${ix.company.get(src.company_id)?.code} · `}
               {src.name}
+            </option>
+          ))}
+        </select>
+        <select name="campaign" defaultValue={f.campaign ?? ""} className={sel}>
+          <option value="">All campaigns</option>
+          {campaigns.map((c) => (
+            <option key={c} value={c}>
+              {c}
             </option>
           ))}
         </select>
