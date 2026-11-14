@@ -67,6 +67,9 @@ export function LeadTable({
                 <td className="px-3 py-2.5">
                   <div className="mb-1 text-xs text-slate-500">{ix.pipeline.get(l.pipeline_id)?.name}</div>
                   {stage && <StageChip name={stage.name} category={l.stage_category} />}
+                  <div className="mt-0.5 text-xs text-slate-400" title="Time since this lead entered its current stage">
+                    {relativeTime(l.stage_changed_at)} in stage
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <TemperatureChip value={l.temperature} />
