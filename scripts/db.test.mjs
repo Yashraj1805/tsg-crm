@@ -524,3 +524,34 @@ test("due_whatsapp_outreach steps through opening -> nudge -> final -> escalate,
   await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select * from due_whatsapp_outreach()`)), /permission denied/);
   await assert.rejects(as(db, u.gtAdmin, (tx) => tx.query(`select log_whatsapp_outreach($1, 'opening_sent', 'x')`, [r.lead_id])), /permission denied/);
 });
+
+test("skip_ai_routing keeps a bulk-imported lead unrouted: human, unowned, no auto follow-up", async () => {
+  // new_car routes to the AI by default -- skip_ai_routing should override that.
+  const r = await as(db, "service", lead({
+    company_code: "GT", pipeline_kind: "new_car", phone: "9810000085", name: "Old Bitrix Deal",
+    external_ref: "999001", created_via: "integration", skip_ai_routing: true,
+  }));
+  assert.equal(r.duplicate, false);
+  const l = await one(db, `select handler, owner_id, ai_agent_id, next_followup_at from leads where id = $1`, [r.lead_id]);
+  assert.equal(l.handler, "human");
+  assert.equal(l.owner_id, null);
+  assert.equal(l.ai_agent_id, null);
+  assert.equal(l.next_followup_at, null, "no autopilot/pool follow-up should be scheduled for a historical backfill");
+
+  // A second bulk-import call for the same phone/pipeline merges as a
+  // duplicate without reviving an AI follow-up clock either.
+  const again = await as(db, "service", lead({
+    company_code: "GT", pipeline_kind: "new_car", phone: "9810000085", external_ref: "999001", skip_ai_routing: true,
+  }));
+  assert.equal(again.duplicate, true);
+  const l2 = await one(db, `select next_followup_at from leads where id = $1`, [r.lead_id]);
+  assert.equal(l2.next_followup_at, null);
+
+  // An explicit owner is still honored in bulk mode.
+  const withOwner = await as(db, "service", lead({
+    company_code: "GT", pipeline_kind: "new_car", phone: "9810000086", skip_ai_routing: true, owner_id: u.gtTele1,
+  }));
+  const l3 = await one(db, `select handler, owner_id from leads where id = $1`, [withOwner.lead_id]);
+  assert.equal(l3.handler, "human");
+  assert.equal(l3.owner_id, u.gtTele1);
+});

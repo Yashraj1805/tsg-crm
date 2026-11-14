@@ -67,6 +67,9 @@ export function LeadTable({
                 <td className="px-3 py-2.5">
                   <div className="mb-1 text-xs text-slate-500">{ix.pipeline.get(l.pipeline_id)?.name}</div>
                   {stage && <StageChip name={stage.name} category={l.stage_category} />}
+                  <div className="mt-0.5 text-xs text-slate-400" title="Time since this lead entered its current stage">
+                    {relativeTime(l.stage_changed_at)} in stage
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <TemperatureChip value={l.temperature} />
@@ -85,8 +88,15 @@ export function LeadTable({
                     <HandlerChip handler={l.handler} label={ai} />
                   )}
                 </td>
-                <td className="max-w-56 truncate px-3 py-2.5 text-slate-600">
-                  {showHandoffReason ? l.handoff_reason : l.source_id ? ix.source.get(l.source_id)?.name : "—"}
+                <td className="max-w-56 px-3 py-2.5 text-slate-600">
+                  {showHandoffReason ? (
+                    <span className="truncate">{l.handoff_reason}</span>
+                  ) : (
+                    <>
+                      <div className="truncate">{l.source_id ? ix.source.get(l.source_id)?.name : "—"}</div>
+                      {l.campaign && <div className="truncate text-xs text-slate-400">{l.campaign}</div>}
+                    </>
+                  )}
                 </td>
                 <td className={`whitespace-nowrap px-3 py-2.5 ${overdue ? "font-medium text-red-600" : "text-slate-600"}`}>
                   {l.stage_category === "open" ? relativeTime(l.next_followup_at) : "—"}

@@ -15,6 +15,7 @@ export type LeadFilters = {
   handler?: string; // ai | human
   owner?: string; // me | none | <uuid>
   source?: string;
+  campaign?: string;
   q?: string;
   sort?: string; // "score" = hottest first (top page only)
   cursor?: string;
@@ -24,7 +25,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
 export const PAGE_SIZE = 50;
 
 const LEAD_COLUMNS =
-  "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, score, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, created_at, customer:customers(full_name, phone)";
+  "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, score, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, stage_changed_at, created_at, customer:customers(full_name, phone)";
 
 /**
  * One page of leads for the list screen.
@@ -52,6 +53,7 @@ export async function fetchLeadPage(
   else if (f.owner === "none") q = q.is("owner_id", null);
   else if (f.owner && UUID.test(f.owner)) q = q.eq("owner_id", f.owner);
   if (f.source && UUID.test(f.source)) q = q.eq("source_id", f.source);
+  if (f.campaign) q = q.eq("campaign", f.campaign);
 
   const term = f.q?.trim();
   if (term) {
@@ -76,6 +78,14 @@ export async function fetchLeadPage(
     return { rows: (data ?? []) as unknown as LeadRow[], next: null };
   }
 
+  // Stuck longest in their current stage first -- same one-page shape as
+  // the "hottest first" sort above, for triage rather than deep paging.
+  if (f.sort === "stuck") {
+    const { data, error } = await q.order("stage_changed_at", { ascending: true }).limit(PAGE_SIZE);
+    if (error) throw new Error(error.message);
+    return { rows: (data ?? []) as unknown as LeadRow[], next: null };
+  }
+
   const cursor = decodeCursor(f.cursor);
   if (cursor) q = q.or(cursorFilter(cursor));
 
@@ -90,4 +100,20 @@ export async function fetchLeadPage(
   const page = more ? rows.slice(0, PAGE_SIZE) : rows;
   const last = page[page.length - 1];
   return { rows: page, next: more && last ? encodeCursor({ t: last.created_at, id: last.id }) : null };
+}
+
+/**
+ * Campaign values in use, for the leads list's filter dropdown. Campaign is
+ * free text (bulk imports like Exchange set it to a Bitrix landing-page
+ * name per deal), not a lookup table, so this samples the most recent leads
+ * rather than a true distinct-over-everything scan -- the high-volume tags
+ * that matter for filtering (Free Service, Paid Service, Capture, Insurance
+ * Renewal, ...) are common enough to always surface here.
+ */
+export async function fetchDistinctCampaigns(companyId: string | null): Promise<string[]> {
+  const supabase = await createClient();
+  let q = supabase.from("leads").select("campaign").not("campaign", "is", null).order("created_at", { ascending: false }).limit(3000);
+  if (companyId) q = q.eq("company_id", companyId);
+  const { data } = await q;
+  return [...new Set((data ?? []).map((r) => r.campaign as string))].sort((a, b) => a.localeCompare(b));
 }
