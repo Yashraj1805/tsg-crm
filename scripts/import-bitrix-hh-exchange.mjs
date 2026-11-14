@@ -165,6 +165,7 @@ async function main() {
       temperature: TEMPERATURE[d.UF_CRM_693276392FCB4] || undefined,
       branch_name: BRANCH[d.UF_CRM_6853B3E86ADA3] || undefined,
       created_via: "integration",
+      skip_ai_routing: true,
       _row: d.ID,
       _stage_id: d.STAGE_ID,
       _pipeline_kind: pipeline_kind,
