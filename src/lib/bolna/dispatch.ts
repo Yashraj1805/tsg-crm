@@ -42,6 +42,11 @@ export async function dispatchBolnaCall(
       vehicle_reg_no: lead.vehicle?.registration_no,
       last_service_date: lead.vehicle?.last_service_date,
       next_service_due: lead.vehicle?.next_service_due,
+      // Rosy's script branches on this directly rather than inferring it
+      // from whether other fields were seeded — gpt-4.1-mini was unreliable
+      // at that inference and kept opening the CSAT ("how was your
+      // experience?") branch for leads with no completed service.
+      service_history: lead.vehicle?.last_service_date ? "has_history" : "no_service_yet",
       greeting: timeGreeting(),
     },
   });
