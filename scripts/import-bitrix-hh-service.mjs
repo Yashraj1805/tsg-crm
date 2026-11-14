@@ -1,5 +1,8 @@
-// One-off import: HH's Bitrix24 "Free Service" deals (category 11) into the
-// CRM's Hans Hyundai service pipeline.
+// Import: HH's Bitrix24 "Free Service" deals (category 11) into the CRM's
+// Hans Hyundai service pipeline. Incremental -- skips any deal whose ID is
+// already a lead's external_ref, so re-running later only picks up what's
+// new in Bitrix since the last run (this is a live category: new Free
+// Service bookings land in it every day).
 //
 //   node --env-file=.env.local scripts/import-bitrix-hh-service.mjs --limit 50
 //   node --env-file=.env.local scripts/import-bitrix-hh-service.mjs --all --yes
@@ -47,6 +50,24 @@ async function enumOptionMap(fieldCode) {
   const map = {};
   for (const item of result[fieldCode]?.items ?? []) map[item.ID] = item.VALUE;
   return map;
+}
+
+// Every Bitrix deal ID already represented as a lead's external_ref, so a
+// re-run only processes what's new. Paginated past Supabase's 1000-row cap.
+async function existingExternalRefs(companyId, sourceId) {
+  const refs = new Set();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db
+      .from("leads")
+      .select("external_ref")
+      .eq("company_id", companyId)
+      .eq("source_id", sourceId)
+      .range(from, from + 999);
+    if (error) throw error;
+    for (const r of data) if (r.external_ref) refs.add(r.external_ref);
+    if (data.length < 1000) break;
+  }
+  return refs;
 }
 
 // Field codes are specific to this Bitrix category's template -- re-audit
@@ -117,6 +138,8 @@ async function fetchContacts(ids) {
 
 async function main() {
   const { data: company } = await db.from("companies").select("id").eq("code", "HH").single();
+  const { data: src } = await db.from("lead_sources").select("id").eq("code", "bitrix").eq("company_id", company.id).single();
+  const knownRefs = await existingExternalRefs(company.id, src.id);
   const { data: stages } = await db
     .from("stages")
     .select("id, name, category")
@@ -130,8 +153,9 @@ async function main() {
   const modelOptions = await enumOptionMap("UF_CRM_1780554360");
 
   console.log(`Fetching ${ALL ? "all" : LIMIT} Free Service deals from Bitrix...`);
-  const deals = await fetchAllDeals(LIMIT);
-  console.log(`Got ${deals.length} deals. Fetching their contacts...`);
+  const allDeals = await fetchAllDeals(LIMIT);
+  const deals = allDeals.filter((d) => !knownRefs.has(String(d.ID)));
+  console.log(`Got ${allDeals.length} deals, ${allDeals.length - deals.length} already imported -- ${deals.length} new. Fetching their contacts...`);
   const contactIds = [...new Set(deals.map((d) => d.CONTACT_ID).filter(Boolean))];
   const contacts = await fetchContacts(contactIds);
 
