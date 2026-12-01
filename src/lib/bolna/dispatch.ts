@@ -38,6 +38,33 @@ async function lastCallOutcome(admin: ReturnType<typeof createAdminClient>, lead
 }
 
 /**
+ * Section 3's opening line, pre-rendered in both languages from the same
+ * service_history fact — the model's job becomes picking which one matches
+ * the active language, not choosing between the CSAT/Enquiry content
+ * itself. That content choice is exactly what went wrong on a real test
+ * call: with service_history sent as "no_service_yet", the model still
+ * opened with the CSAT line. Handing over the finished line removes that
+ * decision rather than asking the model to get it right every time.
+ */
+function buildServiceOpeningLineHi(hasHistory: boolean, vehicleModel: string | null): string {
+  if (hasHistory) {
+    return vehicleModel
+      ? `मैं आपकी recent ${vehicleModel} की सर्विस के बारे में quick follow-up के लिए call कर रही हूँ।`
+      : `मैं आपकी recent सर्विस के बारे में quick follow-up के लिए call कर रही हूँ।`;
+  }
+  return `मैं Autocar Repair से आपकी हाल ही की enquiry को लेकर follow-up के लिए call कर रही हूँ।`;
+}
+
+function buildServiceOpeningLineEn(hasHistory: boolean, vehicleModel: string | null): string {
+  if (hasHistory) {
+    return vehicleModel
+      ? `I'm calling for a quick follow-up on your recent service for your ${vehicleModel}.`
+      : `I'm calling for a quick follow-up on your recent service.`;
+  }
+  return `I'm calling to follow up on your recent enquiry with Autocar Repair.`;
+}
+
+/**
  * The welcome message is delivered automatically before the script's first
  * section ever runs, so a first-call vs. repeat-call distinction there has
  * to be baked in server-side — the agent's welcome message template is set
@@ -69,6 +96,8 @@ export async function dispatchBolnaCall(
 
   const lastOutcome = await lastCallOutcome(admin, lead.id);
   const isFollowup = lastOutcome != null;
+  const hasHistory = Boolean(lead.vehicle?.last_service_date);
+  const vehicleModel = lead.vehicle?.model ?? null;
 
   const { execution_id } = await placeCall({
     agentId: bolnaAgentId,
@@ -84,7 +113,7 @@ export async function dispatchBolnaCall(
       // from whether other fields were seeded — gpt-4.1-mini was unreliable
       // at that inference and kept opening the CSAT ("how was your
       // experience?") branch for leads with no completed service.
-      service_history: lead.vehicle?.last_service_date ? "has_history" : "no_service_yet",
+      service_history: hasHistory ? "has_history" : "no_service_yet",
       // Same reasoning: whether this is a repeat call, and what happened
       // last time, are facts the CRM already knows — handing them over
       // beats asking the model to infer "haven't we spoken before?" from
@@ -92,6 +121,8 @@ export async function dispatchBolnaCall(
       call_stage: isFollowup ? "followup" : "first",
       last_outcome: isFollowup ? lastOutcome : undefined,
       welcome_line: buildWelcomeLine(isFollowup, lead.customer.full_name),
+      service_opening_line_hi: buildServiceOpeningLineHi(hasHistory, vehicleModel),
+      service_opening_line_en: buildServiceOpeningLineEn(hasHistory, vehicleModel),
     },
   });
 
