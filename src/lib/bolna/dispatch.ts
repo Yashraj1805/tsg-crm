@@ -70,11 +70,18 @@ function buildServiceOpeningLineEn(hasHistory: boolean, vehicleModel: string | n
  * to be baked in server-side — the agent's welcome message template is set
  * to the literal "{welcome_line}" rather than its own Hindi text.
  */
-function buildWelcomeLine(isFollowup: boolean, customerName: string | null): string {
+function buildWelcomeLine(isFollowup: boolean, hasHistory: boolean, customerName: string | null): string {
   const greeting = timeGreeting();
   const name = customerName ? `${customerName} जी, ` : "";
   if (isFollowup) {
     return `${greeting}, ${name}मैं रोज़ी फिर से बोल रही हूं Autocar Repair से।`;
+  }
+  // First call, never serviced yet -- this lead exists because of an
+  // enquiry, so the welcome line gets straight to that instead of asking
+  // generic permission to talk and then asking the same thing again a
+  // few turns later via Section 3/4.
+  if (!hasHistory) {
+    return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। आपने हमारे यहां enquiry की थी, मैं आपकी कैसे मदद कर सकती हूं?`;
   }
   return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। क्या मैं आपसे दो मिनट बात कर सकती हूं?`;
 }
@@ -120,7 +127,7 @@ export async function dispatchBolnaCall(
       // the conversation itself.
       call_stage: isFollowup ? "followup" : "first",
       last_outcome: isFollowup ? lastOutcome : undefined,
-      welcome_line: buildWelcomeLine(isFollowup, lead.customer.full_name),
+      welcome_line: buildWelcomeLine(isFollowup, hasHistory, lead.customer.full_name),
       service_opening_line_hi: buildServiceOpeningLineHi(hasHistory, vehicleModel),
       service_opening_line_en: buildServiceOpeningLineEn(hasHistory, vehicleModel),
     },
