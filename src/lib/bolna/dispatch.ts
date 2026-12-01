@@ -9,12 +9,47 @@ type LeadForCall = {
   vehicle: { model: string | null; registration_no: string | null; last_service_date: string | null; next_service_due: string | null } | null;
 };
 
-/** "Good Morning/Afternoon/Evening" in IST, for the welcome message's {greeting} — calling_guardrails only allow 9am-8pm anyway. */
+/** "Good Morning/Afternoon/Evening" in IST, for the welcome line — calling_guardrails only allow 9am-8pm anyway. */
 function timeGreeting(): string {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(new Date()));
   if (hour < 12) return "Good Morning";
   if (hour < 17) return "Good Afternoon";
   return "Good Evening";
+}
+
+/**
+ * Has Rosy already called this lead before? Drives both the welcome line
+ * and the script's Section 2 routing. Computed from real call history
+ * rather than left for the model to infer from the conversation — the same
+ * lesson as service_history: gpt-4.1-mini is unreliable at inferring a
+ * routing fact, but reliable at using one it's just handed.
+ */
+async function lastCallOutcome(admin: ReturnType<typeof createAdminClient>, leadId: string): Promise<string | null> {
+  const { data } = await admin
+    .from("activities")
+    .select("outcome")
+    .eq("lead_id", leadId)
+    .eq("kind", "call")
+    .eq("direction", "outbound")
+    .order("occurred_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data?.outcome ?? null;
+}
+
+/**
+ * The welcome message is delivered automatically before the script's first
+ * section ever runs, so a first-call vs. repeat-call distinction there has
+ * to be baked in server-side — the agent's welcome message template is set
+ * to the literal "{welcome_line}" rather than its own Hindi text.
+ */
+function buildWelcomeLine(isFollowup: boolean, customerName: string | null): string {
+  const greeting = timeGreeting();
+  const name = customerName ? `${customerName} जी, ` : "";
+  if (isFollowup) {
+    return `${greeting}, ${name}मैं रोज़ी फिर से बोल रही हूं Autocar Repair से। यह कॉल भी क्वालिटी और ट्रेनिंग के लिए रेकॉर्ड की जा रही है।`;
+  }
+  return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। यह कॉल क्वालिटी और ट्रेनिंग के लिए रेकॉर्ड की जा रही है। क्या मैं आपसे दो मिनट बात कर सकती हूं?`;
 }
 
 /**
@@ -32,6 +67,9 @@ export async function dispatchBolnaCall(
 ): Promise<{ executionId: string }> {
   if (lead.customer.dnd) throw new Error("This customer is on the do-not-call list.");
 
+  const lastOutcome = await lastCallOutcome(admin, lead.id);
+  const isFollowup = lastOutcome != null;
+
   const { execution_id } = await placeCall({
     agentId: bolnaAgentId,
     phone: lead.customer.phone,
@@ -47,7 +85,13 @@ export async function dispatchBolnaCall(
       // at that inference and kept opening the CSAT ("how was your
       // experience?") branch for leads with no completed service.
       service_history: lead.vehicle?.last_service_date ? "has_history" : "no_service_yet",
-      greeting: timeGreeting(),
+      // Same reasoning: whether this is a repeat call, and what happened
+      // last time, are facts the CRM already knows — handing them over
+      // beats asking the model to infer "haven't we spoken before?" from
+      // the conversation itself.
+      call_stage: isFollowup ? "followup" : "first",
+      last_outcome: isFollowup ? lastOutcome : undefined,
+      welcome_line: buildWelcomeLine(isFollowup, lead.customer.full_name),
     },
   });
 
