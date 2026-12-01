@@ -47,9 +47,9 @@ function buildWelcomeLine(isFollowup: boolean, customerName: string | null): str
   const greeting = timeGreeting();
   const name = customerName ? `${customerName} जी, ` : "";
   if (isFollowup) {
-    return `${greeting}, ${name}मैं रोज़ी फिर से बोल रही हूं Autocar Repair से। यह कॉल भी क्वालिटी और ट्रेनिंग के लिए रेकॉर्ड की जा रही है।`;
+    return `${greeting}, ${name}मैं रोज़ी फिर से बोल रही हूं Autocar Repair से।`;
   }
-  return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। यह कॉल क्वालिटी और ट्रेनिंग के लिए रेकॉर्ड की जा रही है। क्या मैं आपसे दो मिनट बात कर सकती हूं?`;
+  return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। क्या मैं आपसे दो मिनट बात कर सकती हूं?`;
 }
 
 /**
