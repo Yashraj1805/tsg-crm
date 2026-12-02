@@ -37,6 +37,41 @@ async function lastCallOutcome(admin: ReturnType<typeof createAdminClient>, lead
   return data?.outcome ?? null;
 }
 
+async function enquiryContext(admin: ReturnType<typeof createAdminClient>, leadId: string) {
+  const [lead, enquiry] = await Promise.all([
+    admin.from("leads").select("company_id, source_id, created_at").eq("id", leadId).maybeSingle(),
+    admin.from("activities").select("occurred_at, meta").eq("lead_id", leadId)
+      .eq("kind", "enquiry").eq("direction", "inbound")
+      .order("occurred_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+
+  // A repeat enquiry can come from another channel. Keep the source and time from the same record.
+  const sourceId = enquiry.data ? enquiry.data.meta?.source_id : lead.data?.source_id;
+  if (lead.error || enquiry.error || !lead.data || typeof sourceId !== "string") {
+    return { enquiry_context_available: "no" };
+  }
+
+  const { data: source } = await admin.from("lead_sources").select("name, channel")
+    .eq("company_id", lead.data.company_id).eq("id", sourceId).maybeSingle();
+  // An import or outbound campaign is not evidence that the customer made an enquiry.
+  if (!source?.name || source.channel === "import") return { enquiry_context_available: "no" };
+
+  const recordedAt = new Date(enquiry.data?.occurred_at ?? lead.data.created_at);
+  const hasTime = Number.isFinite(recordedAt.getTime());
+  const format = (locale: string) => new Intl.DateTimeFormat(locale, {
+    timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+  }).format(recordedAt);
+
+  return {
+    enquiry_context_available: "yes",
+    enquiry_source: source.name,
+    // These timestamps describe when the CRM recorded the enquiry or created the lead.
+    enquiry_recorded_at_hi: hasTime ? format("hi-IN") : undefined,
+    enquiry_recorded_at_en: hasTime ? format("en-IN") : undefined,
+  };
+}
+
 /**
  * Section 3's opening line, pre-rendered in both languages from the same
  * service_history fact — the model's job becomes picking which one matches
@@ -52,7 +87,7 @@ function buildServiceOpeningLineHi(hasHistory: boolean, vehicleModel: string | n
       ? `मैं आपकी recent ${vehicleModel} की सर्विस के बारे में quick follow-up के लिए call कर रही हूँ।`
       : `मैं आपकी recent सर्विस के बारे में quick follow-up के लिए call कर रही हूँ।`;
   }
-  return `मैं Autocar Repair से आपकी हाल ही की enquiry को लेकर follow-up के लिए call कर रही हूँ।`;
+  return `मैं Autocar Repair से service follow-up के लिए call कर रही हूँ।`;
 }
 
 function buildServiceOpeningLineEn(hasHistory: boolean, vehicleModel: string | null): string {
@@ -61,7 +96,7 @@ function buildServiceOpeningLineEn(hasHistory: boolean, vehicleModel: string | n
       ? `I'm calling for a quick follow-up on your recent service for your ${vehicleModel}.`
       : `I'm calling for a quick follow-up on your recent service.`;
   }
-  return `I'm calling to follow up on your recent enquiry with Autocar Repair.`;
+  return `I'm calling from Autocar Repair for a service follow-up.`;
 }
 
 /**
@@ -76,12 +111,8 @@ function buildWelcomeLine(isFollowup: boolean, hasHistory: boolean, customerName
   if (isFollowup) {
     return `${greeting}, ${name}मैं रोज़ी फिर से बोल रही हूं Autocar Repair से।`;
   }
-  // First call, never serviced yet -- this lead exists because of an
-  // enquiry, so the welcome line gets straight to that instead of asking
-  // generic permission to talk and then asking the same thing again a
-  // few turns later via Section 3/4.
-  if (!hasHistory) {
-    return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। आपने हमारे यहां enquiry की थी, मैं आपकी कैसे मदद कर सकती हूं?`;
+  if (!hasHistory && customerName) {
+    return `${greeting}, मैं रोज़ी बोल रही हूं Autocar Repair से। क्या मेरी बात ${customerName} जी से हो रही है?`;
   }
   return `${greeting}, ${name}मैं रोज़ी बोल रही हूं Autocar Repair से। क्या मैं आपसे दो मिनट बात कर सकती हूं?`;
 }
@@ -101,7 +132,10 @@ export async function dispatchBolnaCall(
 ): Promise<{ executionId: string }> {
   if (lead.customer.dnd) throw new Error("This customer is on the do-not-call list.");
 
-  const lastOutcome = await lastCallOutcome(admin, lead.id);
+  const [lastOutcome, enquiry] = await Promise.all([
+    lastCallOutcome(admin, lead.id),
+    enquiryContext(admin, lead.id),
+  ]);
   const isFollowup = lastOutcome != null;
   const hasHistory = Boolean(lead.vehicle?.last_service_date);
   const vehicleModel = lead.vehicle?.model ?? null;
@@ -112,6 +146,7 @@ export async function dispatchBolnaCall(
     userData: {
       lead_id: lead.id,
       customer_name: lead.customer.full_name,
+      ...enquiry,
       vehicle_model: lead.vehicle?.model,
       vehicle_reg_no: lead.vehicle?.registration_no,
       last_service_date: lead.vehicle?.last_service_date,
