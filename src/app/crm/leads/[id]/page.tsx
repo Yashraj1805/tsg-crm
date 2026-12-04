@@ -13,6 +13,7 @@ import { nextBestAction } from "@/lib/ai/brain";
 import { LeadActionsBar } from "@/components/lead/lead-actions-bar";
 import { WhatsAppSendDialog } from "@/components/lead/whatsapp-send-dialog";
 import { BolnaCallButton } from "@/components/lead/bolna-call-button";
+import { QcallCallButton } from "@/components/lead/qcall-call-button";
 import { WhatsAppChat } from "@/components/lead/whatsapp-chat";
 import { whatsAppConfig } from "@/lib/whatsapp/client";
 import { StageControl } from "@/components/lead/stage-control";
@@ -109,6 +110,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               </a>
               <WhatsAppSendDialog leadId={lead.id} waNumber={waNumber} />
               <BolnaCallButton leadId={lead.id} />
+              <QcallCallButton leadId={lead.id} />
             </div>
             <LeadActionsBar
               leadId={lead.id}
