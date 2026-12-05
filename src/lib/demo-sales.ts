@@ -38,3 +38,9 @@ export type DemoDealActivity = {
   created_at: string;
   completed_at: string | null;
 };
+
+export type DemoSalesDashboard = {
+  stage_values: { stage: SalesStage; currency: SalesCurrency; deal_count: number; total_amount: number | null }[];
+  overdue_count: number;
+  overdue_tasks: { id: string; deal_id: string; body: string; due_on: string; deal_title: string }[];
+};
