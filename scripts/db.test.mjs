@@ -113,6 +113,48 @@ test("demo deals support fictional owners, notes, and a dated follow-up with iso
   )), { code: "23514" });
 });
 
+test("the Sales dashboard reports only workspace deal values and overdue open tasks", async () => {
+  const who = await makeUser(db, { role: "viewer", company: "ACR", name: "Dashboard example" });
+  const workspace = await openSalesDemo(db, who);
+  const readDashboard = (viewer) => as(db, viewer, (tx) =>
+    one(tx, "select demo_sales_dashboard($1, '2026-12-05') r", [workspace]).then((row) => row.r));
+
+  await as(db, who, async (tx) => {
+    const account = await one(tx, "select id from demo_sales_accounts where workspace_id = $1", [workspace]);
+    const deal = await one(tx, `insert into demo_sales_deals (workspace_id, account_id, title, stage, amount, currency)
+      values ($1, $2, 'Qualified example in dollars', 'qualified', 800.25, 'USD') returning id`, [workspace, account.id]);
+    await tx.query(`insert into demo_sales_deals (workspace_id, account_id, title, stage, amount, currency)
+      values ($1, $2, 'Won example', 'won', 12000, 'INR'),
+        ($1, $2, 'Lost without value', 'lost', null, 'INR'),
+        ($1, $2, 'Another qualified example', 'qualified', 500, 'INR')`, [workspace, account.id]);
+    await tx.query(`insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+      values ($1, $2, 'note', 'Not a follow-up', null),
+        ($1, $2, 'task', 'Due today', '2026-12-05'),
+        ($1, $2, 'task', 'Upcoming', '2026-12-06')`, [workspace, deal.id]);
+    const completed = await one(tx, `insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+      values ($1, $2, 'task', 'Previously completed', '2026-12-01') returning id`, [workspace, deal.id]);
+    await tx.query("update demo_sales_deal_activity set completed_at = now() where id = $1", [completed.id]);
+    await tx.query(`insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+      select $1, $2, 'task', 'Overdue ' || d, make_date(2026, 11, d) from generate_series(1, 6) d`, [workspace, deal.id]);
+  });
+
+  const dashboard = await readDashboard(who);
+  assert.deepEqual(dashboard.stage_values, [
+    { stage: "lost", currency: "INR", deal_count: 1, total_amount: null },
+    { stage: "proposal", currency: "INR", deal_count: 1, total_amount: 42000 },
+    { stage: "qualified", currency: "INR", deal_count: 2, total_amount: 85500 },
+    { stage: "qualified", currency: "USD", deal_count: 1, total_amount: 800.25 },
+    { stage: "won", currency: "INR", deal_count: 1, total_amount: 12000 },
+  ]);
+  assert.equal(dashboard.overdue_count, 6);
+  assert.deepEqual(dashboard.overdue_tasks.map((task) => task.body), ["Overdue 1", "Overdue 2", "Overdue 3", "Overdue 4", "Overdue 5"]);
+  const first = dashboard.overdue_tasks[0];
+  await as(db, who, (tx) => tx.query("update demo_sales_deal_activity set completed_at = now() where id = $1", [first.id]));
+  assert.equal((await readDashboard(who)).overdue_count, 5);
+  assert.equal(await readDashboard(u.groupAdmin), null);
+  await assert.rejects(readDashboard("anon"), { code: "42501" });
+});
+
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {
   const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "98100 00001", name: "Asha", source_code: "meta_lead_ads", model_name: "Fortuner" }));
   assert.equal(r.duplicate, false);

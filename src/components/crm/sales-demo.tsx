@@ -2,7 +2,7 @@
 
 import { cloneElement, useId, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
 import Link from "next/link";
-import { Building2, CheckSquare, Columns3, FlaskConical, Plus, Users } from "lucide-react";
+import { Building2, CheckSquare, Columns3, FlaskConical, LayoutDashboard, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
@@ -67,6 +67,9 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
         <Button onClick={newRecord}><Plus className="h-4 w-4" /> New {labels[view]}</Button>
       </PageHeader>
       <nav aria-label="Sales workspace" className="mb-5 flex flex-wrap gap-2 border-b border-slate-200">
+        <Link href="/crm/sales-demo/dashboard" className="flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <LayoutDashboard className="h-4 w-4" aria-hidden />Dashboard
+        </Link>
         {tabs.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-current={view === id ? "page" : undefined}
             onClick={() => setView(id)}

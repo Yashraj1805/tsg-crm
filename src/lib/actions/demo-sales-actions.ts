@@ -32,6 +32,7 @@ const recordSchema = z.discriminatedUnion("kind", [
 
 const path = "/crm/sales-demo";
 const tasksPath = "/crm/sales-demo/tasks";
+const dashboardPath = "/crm/sales-demo/dashboard";
 const tables = { account: "demo_sales_accounts", contact: "demo_sales_contacts", deal: "demo_sales_deals" } as const;
 const activityColumns = "id,kind,body,due_on,created_at,completed_at";
 const activityPageSize = 25;
@@ -57,6 +58,7 @@ export async function openSalesDemo(): Promise<ActionResult> {
   const { error } = await supabase.rpc("create_demo_sales_workspace");
   if (error) return { ok: false, error: "Could not open the demo workspace. Try again." };
   revalidatePath(path);
+  revalidatePath(dashboardPath);
   return { ok: true };
 }
 
@@ -76,7 +78,10 @@ export async function saveDemoSalesRecord(input: unknown): Promise<ActionResult>
   }
   if (error || !data) return { ok: false, error: "Could not save the record. Check the fields and try again." };
   revalidatePath(path);
-  if (kind === "deal") revalidatePath(tasksPath);
+  if (kind === "deal") {
+    revalidatePath(tasksPath);
+    revalidatePath(dashboardPath);
+  }
   return { ok: true };
 }
 
@@ -89,6 +94,7 @@ export async function moveDemoDeal(dealId: string, nextStage: string): Promise<A
     .eq("id", dealId).eq("workspace_id", workspace).select("id").maybeSingle();
   if (error || !data) return { ok: false, error: "Could not move the deal. Try again." };
   revalidatePath(path);
+  revalidatePath(dashboardPath);
   return { ok: true };
 }
 
@@ -118,7 +124,10 @@ export async function addDemoDealActivity(dealId: string, input: unknown): Promi
     .insert({ ...parsed.data, deal_id: dealId, workspace_id: workspace }).select(activityColumns).single();
   if (error || !data) return { ok: false, error: "Could not add the activity. Try again." };
   revalidatePath(path);
-  if (parsed.data.kind === "task") revalidatePath(tasksPath);
+  if (parsed.data.kind === "task") {
+    revalidatePath(tasksPath);
+    revalidatePath(dashboardPath);
+  }
   return { ok: true, data: data as DemoDealActivity };
 }
 
@@ -137,9 +146,11 @@ export async function completeDemoFollowUp(dealId: string, entryId: string): Pro
       .eq("id", entryId).eq("kind", "task").not("completed_at", "is", null).maybeSingle();
     if (!done.data || done.error) return { ok: false, error: "Could not find the follow-up task." };
     revalidatePath(tasksPath);
+    revalidatePath(dashboardPath);
     return { ok: true, data: done.data as DemoDealActivity };
   }
   revalidatePath(path);
   revalidatePath(tasksPath);
+  revalidatePath(dashboardPath);
   return { ok: true, data: data as DemoDealActivity };
 }
