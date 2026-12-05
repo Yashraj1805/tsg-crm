@@ -7,6 +7,12 @@ export const SALES_STAGES = [
 ] as const;
 
 export const SALES_CURRENCIES = ["INR", "USD", "EUR", "GBP"] as const;
+export const DEMO_SALES_OWNERS = {
+  alex: "Alex Morgan",
+  sam: "Sam Rivera",
+  taylor: "Taylor Chen",
+} as const;
+export type DemoSalesOwner = keyof typeof DEMO_SALES_OWNERS;
 export type SalesStage = (typeof SALES_STAGES)[number]["id"];
 export type SalesCurrency = (typeof SALES_CURRENCIES)[number];
 
@@ -21,4 +27,14 @@ export type DemoDeal = {
   amount: number | null;
   currency: SalesCurrency;
   expected_close: string | null;
+  owner_key: DemoSalesOwner | null;
+};
+
+export type DemoDealActivity = {
+  id: string;
+  kind: "task" | "note";
+  body: string;
+  due_on: string | null;
+  created_at: string;
+  completed_at: string | null;
 };

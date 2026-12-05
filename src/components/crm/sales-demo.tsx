@@ -5,10 +5,12 @@ import { Building2, Columns3, FlaskConical, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
+import { DemoDealTimeline } from "@/components/crm/demo-deal-timeline";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { openSalesDemo, moveDemoDeal, saveDemoSalesRecord } from "@/lib/actions/demo-sales-actions";
-import { SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal } from "@/lib/demo-sales";
+import { DEMO_SALES_OWNERS, SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal } from "@/lib/demo-sales";
 import { cn, formatDate } from "@/lib/utils";
 
 type View = "deal" | "contact" | "account";
@@ -159,6 +161,7 @@ function DealCard({ deal, account, contact, edit }: { deal: DemoDeal; account?: 
       <p className="break-words text-xs text-slate-600">{account}{contact && <><br />{contact}</>}</p>
       {deal.amount !== null && <p className="text-sm font-medium tabular-nums">{new Intl.NumberFormat("en-IN", { style: "currency", currency: deal.currency }).format(deal.amount)}</p>}
       {deal.expected_close && <p className="text-xs text-slate-600">Closes {formatDate(deal.expected_close)}</p>}
+      <p className="text-xs text-slate-600">{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</p>
       <select className={cn(selectStyle, "h-8 px-2 text-xs")} aria-label={`Stage for ${deal.title}`}
         value={deal.stage} disabled={pending} onChange={(event) => {
           const nextStage = event.currentTarget.value;
@@ -208,9 +211,17 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !pending) close(); }}>
-      <DialogContent>
+      <DialogContent className="max-w-2xl">
         <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>Use fictional details in this workspace.</DialogDescription></DialogHeader>
-        <form onSubmit={submit} className="grid gap-4">
+        <Tabs defaultValue="details">
+          {editor.kind === "deal" && editor.record && (
+            <TabsList aria-label="Deal sections">
+              <TabsTrigger value="details" disabled={pending}>Details</TabsTrigger>
+              <TabsTrigger value="activity" disabled={pending}>Activity</TabsTrigger>
+            </TabsList>
+          )}
+          <TabsContent value="details" forceMount className="data-[state=inactive]:hidden">
+          <form onSubmit={submit} className="grid gap-4">
           {editor.kind === "account" && (
             <>
               <Field label="Account name"><Input name="name" required maxLength={120} defaultValue={editor.record?.name} /></Field>
@@ -240,6 +251,10 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
                 <option value="">No contact</option>
                 {contacts.filter((item) => item.account_id === account).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></Field>
+              <Field label="Deal owner"><select name="owner_key" className={selectStyle} defaultValue={editor.record?.owner_key ?? ""}>
+                <option value="">Unassigned</option>
+                {Object.entries(DEMO_SALES_OWNERS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select></Field>
               <div className="grid grid-cols-[1fr_7rem] gap-3">
                 <Field label="Amount"><Input name="amount" type="number" min="0" max="9999999999.99" step="0.01" defaultValue={editor.record?.amount ?? ""} /></Field>
                 <Field label="Currency"><select name="currency" className={selectStyle} defaultValue={editor.record?.currency ?? "INR"}>
@@ -257,7 +272,12 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
             <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>
             <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save " + labels[editor.kind]}</Button>
           </div>
-        </form>
+          </form>
+          </TabsContent>
+          {editor.kind === "deal" && editor.record && (
+            <TabsContent value="activity"><DemoDealTimeline dealId={editor.record.id} /></TabsContent>
+          )}
+        </Tabs>
       </DialogContent>
     </Dialog>
   );

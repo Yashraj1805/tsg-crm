@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
-import { SALES_CURRENCIES } from "@/lib/demo-sales";
+import { DEMO_SALES_OWNERS, SALES_CURRENCIES, type DemoDealActivity } from "@/lib/demo-sales";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionResult } from "@/lib/types/crm";
 
@@ -22,6 +22,8 @@ const recordSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("deal"), id, title: name, account_id: uuid, contact_id: optionalId,
     stage, currency: z.enum(SALES_CURRENCIES),
+    owner_key: z.string().refine((value) => value === "" || Object.hasOwn(DEMO_SALES_OWNERS, value), "Select a demo owner.")
+      .transform((value) => value || null).optional(),
     amount: z.string().regex(/^(?:\d{1,10}(?:\.\d{1,2})?)?$/, "Enter an amount with up to two decimal places.")
       .transform((value) => value === "" ? null : Number(value)),
     expected_close: z.union([z.string().date(), z.literal("")]).transform((value) => value || null),
@@ -30,6 +32,16 @@ const recordSchema = z.discriminatedUnion("kind", [
 
 const path = "/crm/sales-demo";
 const tables = { account: "demo_sales_accounts", contact: "demo_sales_contacts", deal: "demo_sales_deals" } as const;
+const activityColumns = "id,kind,body,due_on,created_at,completed_at";
+const activityPageSize = 25;
+const activityCursor = z.object({ created_at: z.string().datetime({ offset: true }), id: uuid }).optional();
+const activityInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("note"), body: z.string().trim().min(1, "Write a note.").max(2000) }),
+  z.object({
+    kind: z.literal("task"), body: z.string().trim().min(1, "Enter a task.").max(160),
+    due_on: z.string().date("Choose a due date."),
+  }),
+]);
 
 async function currentWorkspace() {
   const user = await requireUser();
@@ -59,7 +71,7 @@ export async function saveDemoSalesRecord(input: unknown): Promise<ActionResult>
     : table.insert({ ...fields, workspace_id: workspace });
   const { data, error } = await query.select("id").maybeSingle();
   if (error?.code === "23503") {
-    return { ok: false, error: kind === "contact" ? "Update the contact's linked deals before changing its account." : "Select a contact from the deal's account." };
+    return { ok: false, error: kind === "contact" ? "Update the contact's linked deals before changing its account." : "Select a valid account and contact." };
   }
   if (error || !data) return { ok: false, error: "Could not save the record. Check the fields and try again." };
   revalidatePath(path);
@@ -76,4 +88,53 @@ export async function moveDemoDeal(dealId: string, nextStage: string): Promise<A
   if (error || !data) return { ok: false, error: "Could not move the deal. Try again." };
   revalidatePath(path);
   return { ok: true };
+}
+
+export async function listDemoDealActivity(dealId: string, before?: unknown): Promise<ActionResult<{ entries: DemoDealActivity[]; hasMore: boolean }>> {
+  const { supabase, workspace } = await currentWorkspace();
+  if (!workspace || !uuid.safeParse(dealId).success) return { ok: false, error: "Choose a valid deal." };
+  const cursor = activityCursor.safeParse(before);
+  if (!cursor.success) return { ok: false, error: "Could not load older activity." };
+  let query = supabase.from("demo_sales_deal_activity").select(activityColumns)
+    .eq("workspace_id", workspace).eq("deal_id", dealId)
+    .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(activityPageSize + 1);
+  if (cursor.data) {
+    const { created_at, id } = cursor.data;
+    query = query.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`);
+  }
+  const { data, error } = await query;
+  if (error) return { ok: false, error: "Could not load the activity timeline." };
+  return { ok: true, data: { entries: data.slice(0, activityPageSize) as DemoDealActivity[], hasMore: data.length > activityPageSize } };
+}
+
+export async function addDemoDealActivity(dealId: string, input: unknown): Promise<ActionResult<DemoDealActivity>> {
+  const { supabase, workspace } = await currentWorkspace();
+  if (!workspace || !uuid.safeParse(dealId).success) return { ok: false, error: "Choose a valid deal." };
+  const parsed = activityInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the activity details." };
+  const { data, error } = await supabase.from("demo_sales_deal_activity")
+    .insert({ ...parsed.data, deal_id: dealId, workspace_id: workspace }).select(activityColumns).single();
+  if (error || !data) return { ok: false, error: "Could not add the activity. Try again." };
+  revalidatePath(path);
+  return { ok: true, data: data as DemoDealActivity };
+}
+
+export async function completeDemoFollowUp(dealId: string, entryId: string): Promise<ActionResult<DemoDealActivity>> {
+  const { supabase, workspace } = await currentWorkspace();
+  if (!workspace || !uuid.safeParse(dealId).success || !uuid.safeParse(entryId).success) {
+    return { ok: false, error: "Choose a valid follow-up task." };
+  }
+  const scoped = () => supabase.from("demo_sales_deal_activity");
+  const { data, error } = await scoped().update({ completed_at: new Date().toISOString() })
+    .eq("workspace_id", workspace).eq("deal_id", dealId).eq("id", entryId).eq("kind", "task")
+    .is("completed_at", null).select(activityColumns).maybeSingle();
+  if (error) return { ok: false, error: "Could not complete the task. Try again." };
+  if (!data) {
+    const done = await scoped().select(activityColumns).eq("workspace_id", workspace).eq("deal_id", dealId)
+      .eq("id", entryId).eq("kind", "task").not("completed_at", "is", null).maybeSingle();
+    if (!done.data || done.error) return { ok: false, error: "Could not find the follow-up task." };
+    return { ok: true, data: done.data as DemoDealActivity };
+  }
+  revalidatePath(path);
+  return { ok: true, data: data as DemoDealActivity };
 }
