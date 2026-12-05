@@ -79,6 +79,40 @@ test("a CRM administrator cannot read or link records from another user's demo w
   await assert.rejects(openSalesDemo(db, "anon"), { code: "42501" });
 });
 
+test("demo deals support fictional owners, notes, and a dated follow-up with isolated activity", async () => {
+  const workspace = await openSalesDemo(db, u.acrTele);
+  const other = await openSalesDemo(db, u.gtTele1);
+  const { deal, task, note } = await as(db, u.acrTele, async (tx) => {
+    const row = await one(tx, "select id from demo_sales_deals where workspace_id = $1 and title = 'Client portal rollout'", [workspace]);
+    const owner = await one(tx, "update demo_sales_deals set owner_key = 'sam' where id = $1 returning owner_key", [row.id]);
+    assert.equal(owner.owner_key, "sam");
+    const note = await one(tx, `insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body)
+      values ($1, $2, 'note', 'Fictional contact asked for a revised proposal') returning id, created_at`, [workspace, row.id]);
+    const task = await one(tx, `insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+      values ($1, $2, 'task', 'Review the dummy proposal', '2026-12-22') returning id, due_on::text`, [workspace, row.id]);
+    assert.equal(task.due_on, "2026-12-22");
+    assert.ok(note.created_at);
+    assert.deepEqual(await all(tx, "update demo_sales_deal_activity set completed_at = now() where id = $1 returning id", [note.id]), []);
+    const completed = await one(tx, "update demo_sales_deal_activity set completed_at = now() where id = $1 returning completed_at", [task.id]);
+    assert.ok(completed.completed_at);
+    assert.deepEqual(await all(tx, "update demo_sales_deal_activity set completed_at = now() where id = $1 returning id", [task.id]), []);
+    return { deal: row, task, note };
+  });
+  await as(db, u.acrTele, async (tx) => {
+    assert.deepEqual((await all(tx, "select id from demo_sales_deal_activity where deal_id = $1 order by id", [deal.id])).map((row) => row.id).sort(), [note.id, task.id].sort());
+  });
+  await as(db, u.gtTele1, async (tx) => {
+    assert.deepEqual(await all(tx, "select id from demo_sales_deal_activity where deal_id = $1", [deal.id]), []);
+  });
+  await assert.rejects(as(db, u.gtTele1, (tx) => tx.query(
+    "insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body) values ($1, $2, 'note', 'Invalid linked deal')",
+    [other, deal.id]
+  )), { code: "23503" });
+  await assert.rejects(as(db, u.acrTele, (tx) => tx.query(
+    "update demo_sales_deals set owner_key = 'real-staff-id' where id = $1", [deal.id]
+  )), { code: "23514" });
+});
+
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {
   const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "98100 00001", name: "Asha", source_code: "meta_lead_ads", model_name: "Fortuner" }));
   assert.equal(r.duplicate, false);

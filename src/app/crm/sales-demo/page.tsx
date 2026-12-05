@@ -15,7 +15,7 @@ export default async function SalesDemoPage() {
   const [accounts, contacts, deals] = await Promise.all([
     supabase.from("demo_sales_accounts").select("id,name,industry").eq("workspace_id", workspace.id).order("name"),
     supabase.from("demo_sales_contacts").select("id,name,email,job_title,account_id").eq("workspace_id", workspace.id).order("name"),
-    supabase.from("demo_sales_deals").select("id,title,account_id,contact_id,stage,amount,currency,expected_close")
+    supabase.from("demo_sales_deals").select("id,title,account_id,contact_id,stage,amount,currency,expected_close,owner_key")
       .eq("workspace_id", workspace.id).order("title"),
   ]);
   if (accounts.error || contacts.error || deals.error) {
