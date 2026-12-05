@@ -4,7 +4,9 @@ import { requireUser } from "@/lib/auth";
 import type { DemoAccount, DemoContact, DemoDeal } from "@/lib/demo-sales";
 import { createClient } from "@/lib/supabase/server";
 
-export default async function SalesDemoPage() {
+export default async function SalesDemoPage({ searchParams }: {
+  searchParams: Promise<{ deal?: string | string[] }>;
+}) {
   const user = await requireUser();
   const supabase = await createClient();
   const { data: workspace, error } = await supabase.from("demo_sales_workspaces")
@@ -21,5 +23,9 @@ export default async function SalesDemoPage() {
   if (accounts.error || contacts.error || deals.error) {
     return <Empty title="Could not load the Sales demo">Refresh the page to try again.</Empty>;
   }
-  return <SalesDemo accounts={accounts.data as DemoAccount[]} contacts={contacts.data as DemoContact[]} deals={deals.data as DemoDeal[]} />;
+  const { deal } = await searchParams;
+  const demoDeals = deals.data as DemoDeal[];
+  const activityDeal = demoDeals.find((item) => item.id === deal);
+  return <SalesDemo key={activityDeal?.id ?? "pipeline"} accounts={accounts.data as DemoAccount[]}
+    contacts={contacts.data as DemoContact[]} deals={demoDeals} activityDeal={activityDeal} />;
 }

@@ -22,6 +22,20 @@ export function formatCount(n: number | null | undefined) {
 
 const IST = "Asia/Kolkata";
 
+const istDateKey = new Intl.DateTimeFormat("en-CA", {
+  timeZone: IST,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Calendar date for comparing date-only due dates in IST. */
+export function formatDateKeyIST(date = new Date()) {
+  const parts = istDateKey.formatToParts(date);
+  const value = (type: "year" | "month" | "day") => parts.find((part) => part.type === type)?.value;
+  return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
 export function formatDate(date: string | null | undefined) {
   if (!date) return "—";
   return new Date(date).toLocaleDateString("en-IN", {
