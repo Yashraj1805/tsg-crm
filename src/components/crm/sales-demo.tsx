@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { cloneElement, useId, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { Building2, Columns3, FlaskConical, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
@@ -174,8 +174,14 @@ function DealCard({ deal, account, contact, edit }: { deal: DemoDeal; account?: 
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid gap-1.5 text-sm font-medium">{label}{children}</label>;
+function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
+  const id = useId();
+  return (
+    <div className="grid gap-1.5 text-sm font-medium">
+      <label htmlFor={id}>{label}</label>
+      {cloneElement(children, { id })}
+    </div>
+  );
 }
 
 function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; close: () => void; accounts: DemoAccount[]; contacts: DemoContact[] }) {
