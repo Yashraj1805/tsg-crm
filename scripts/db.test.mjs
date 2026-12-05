@@ -15,6 +15,9 @@ const outcome = (leadId, code, extra = {}) => (tx) =>
   one(tx, `select apply_call_outcome($1, 'rootle', (select id from ai_agents where name = 'Rootle AI Caller'), $2::jsonb) r`,
     [leadId, JSON.stringify({ code, ...extra })]).then((x) => x.r);
 
+const openSalesDemo = (db, who) => as(db, who, (tx) =>
+  one(tx, "select create_demo_sales_workspace() id").then((row) => row.id));
+
 before(async () => {
   db = await createDb();
   u.groupAdmin = await makeUser(db, { role: "group_admin", company: null, name: "TSG Admin" });
@@ -35,6 +38,45 @@ before(async () => {
   await db.query(`insert into pool_members (pool_id, profile_id)
     select id, unnest(array[$1::uuid, $2::uuid]) from assignment_pools where name = 'GT new car'`,
     [u.gtTele1, u.gtTele2]);
+});
+
+test("the Sales demo seeds once and supports linked accounts, contacts and deals", async () => {
+  const workspace = await openSalesDemo(db, u.acrTele);
+  assert.equal(await openSalesDemo(db, u.acrTele), workspace);
+  await as(db, u.acrTele, async (tx) => {
+    assert.equal((await all(tx, "select id from demo_sales_deals")).length, 2);
+    const account = await one(tx, `insert into demo_sales_accounts (workspace_id, name)
+      values ($1, 'Sample Account') returning id`, [workspace]);
+    const contact = await one(tx, `insert into demo_sales_contacts (workspace_id, account_id, name)
+      values ($1, $2, 'Sample Contact') returning id`, [workspace, account.id]);
+    const deal = await one(tx, `insert into demo_sales_deals (workspace_id, account_id, contact_id, title, amount)
+      values ($1, $2, $3, 'Sample Deal', 1250) returning id, stage`, [workspace, account.id, contact.id]);
+    assert.equal(deal.stage, "new");
+    const updated = await one(tx, "update demo_sales_deals set stage = 'won' where id = $1 returning stage", [deal.id]);
+    assert.equal(updated.stage, "won");
+  });
+});
+
+test("a CRM administrator cannot read or link records from another user's demo workspace", async () => {
+  const workspace = await openSalesDemo(db, u.acrTele);
+  const other = await openSalesDemo(db, u.groupAdmin);
+  const foreignAccount = await one(db, "select id from demo_sales_accounts where workspace_id = $1", [workspace]);
+  assert.notEqual(workspace, other);
+  await as(db, u.groupAdmin, async (tx) => {
+    assert.deepEqual(await all(tx, "select id from demo_sales_workspaces"), [{ id: other }]);
+    for (const name of ["accounts", "contacts", "deals"]) {
+      assert.deepEqual(await all(tx, `select id from demo_sales_${name} where workspace_id = $1`, [workspace]), []);
+    }
+    assert.deepEqual(await all(tx, "update demo_sales_accounts set name = 'Changed' where id = $1 returning id", [foreignAccount.id]), []);
+  });
+  await assert.rejects(as(db, u.groupAdmin, (tx) => tx.query(
+    "insert into demo_sales_accounts (workspace_id, name) values ($1, 'Cross-workspace')", [workspace]
+  )), { code: "42501" });
+  await assert.rejects(as(db, u.groupAdmin, (tx) => tx.query(
+    "insert into demo_sales_deals (workspace_id, account_id, title) values ($1, $2, 'Cross-workspace')",
+    [other, foreignAccount.id]
+  )), { code: "23503" });
+  await assert.rejects(openSalesDemo(db, "anon"), { code: "42501" });
 });
 
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {

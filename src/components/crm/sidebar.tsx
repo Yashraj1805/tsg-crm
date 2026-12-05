@@ -48,6 +48,7 @@ const MAIN: Item[] = [
   { href: "/crm/ai", label: "AI control room", icon: BrainCircuit, show: seesTeamOrMore },
   { href: "/crm/leads", label: "Leads", icon: Users, show: always },
   { href: "/crm/board", label: "Pipeline board", icon: Columns3, show: always },
+  { href: "/crm/sales-demo", label: "Sales demo", icon: GitBranch, show: always },
   { href: "/crm/tasks", label: "My tasks", icon: CheckSquare, show: worksLeads },
   { href: "/crm/customers", label: "Customers", icon: UsersRound, show: always },
   {
