@@ -1,7 +1,8 @@
 "use client";
 
 import { cloneElement, useId, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
-import { Building2, Columns3, FlaskConical, Plus, Users } from "lucide-react";
+import Link from "next/link";
+import { Building2, CheckSquare, Columns3, FlaskConical, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
@@ -15,10 +16,10 @@ import { cn, formatDate } from "@/lib/utils";
 
 type View = "deal" | "contact" | "account";
 type Editor =
-  | { kind: "deal"; record?: DemoDeal; initialStage?: DemoDeal["stage"] }
+  | { kind: "deal"; record?: DemoDeal; initialStage?: DemoDeal["stage"]; openActivity?: boolean }
   | { kind: "contact"; record?: DemoContact }
   | { kind: "account"; record?: DemoAccount };
-type SalesData = { accounts: DemoAccount[]; contacts: DemoContact[]; deals: DemoDeal[] };
+type SalesData = { accounts: DemoAccount[]; contacts: DemoContact[]; deals: DemoDeal[]; activityDeal?: DemoDeal };
 
 const labels = { deal: "deal", contact: "contact", account: "account" } as const;
 const tabs = [
@@ -46,9 +47,9 @@ export function OpenSalesDemo() {
   );
 }
 
-export function SalesDemo({ accounts, contacts, deals }: SalesData) {
+export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData) {
   const [view, setView] = useState<View>("deal");
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(activityDeal ? { kind: "deal", record: activityDeal, openActivity: true } : null);
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const contactById = new Map(contacts.map((contact) => [contact.id, contact]));
 
@@ -65,7 +66,7 @@ export function SalesDemo({ accounts, contacts, deals }: SalesData) {
       <PageHeader title="Sales workspace" description="Private demo · Use fictional data only">
         <Button onClick={newRecord}><Plus className="h-4 w-4" /> New {labels[view]}</Button>
       </PageHeader>
-      <nav aria-label="Sales workspace" className="mb-5 flex gap-2 border-b border-slate-200">
+      <nav aria-label="Sales workspace" className="mb-5 flex flex-wrap gap-2 border-b border-slate-200">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-current={view === id ? "page" : undefined}
             onClick={() => setView(id)}
@@ -74,6 +75,9 @@ export function SalesDemo({ accounts, contacts, deals }: SalesData) {
             <Icon className="h-4 w-4" aria-hidden />{label}
           </button>
         ))}
+        <Link href="/crm/sales-demo/tasks" className="flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <CheckSquare className="h-4 w-4" aria-hidden />My Tasks
+        </Link>
       </nav>
       {view === "deal" && (
         <section aria-labelledby="sales-pipeline-title">
@@ -213,7 +217,7 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
     <Dialog open onOpenChange={(open) => { if (!open && !pending) close(); }}>
       <DialogContent className="max-w-2xl">
         <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>Use fictional details in this workspace.</DialogDescription></DialogHeader>
-        <Tabs defaultValue="details">
+        <Tabs defaultValue={editor.kind === "deal" && editor.openActivity ? "activity" : "details"}>
           {editor.kind === "deal" && editor.record && (
             <TabsList aria-label="Deal sections">
               <TabsTrigger value="details" disabled={pending}>Details</TabsTrigger>
