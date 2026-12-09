@@ -1,13 +1,11 @@
 import Link from "next/link";
-import { Bot, Cog } from "lucide-react";
+import { Bot, CalendarClock, Cog } from "lucide-react";
 import { activeCompanyId, requireUser, type SessionUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { getCompanyConfig } from "@/lib/crm-data";
 import { seesTeamOrMore } from "@/lib/roles";
 import type { ActorType, Task } from "@/lib/types/crm";
 import { cn, embed, formatCount, formatDateTime, relativeTime, titleCase } from "@/lib/utils";
 import { Empty, PageHeader } from "@/components/crm/chips";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TaskDoneButton } from "@/components/tasks/task-done-button";
 
 const BUCKET = 100;
@@ -52,7 +50,7 @@ function CreatedVia({ via }: { via: ActorType }) {
   );
 }
 
-function TaskTable({
+function TaskList({
   rows,
   now,
   people,
@@ -65,63 +63,33 @@ function TaskTable({
   showAssignee: boolean;
   done?: boolean;
 }) {
-  const th = "h-9 px-3";
-  const td = "px-3 py-2";
   return (
-    <Table className="min-w-[35rem]" aria-label={done ? "Completed tasks" : "Open tasks"}>
-      <TableHeader>
-        <TableRow>
-          <TableHead className={th}>Task</TableHead>
-          <TableHead className={th}>Kind</TableHead>
-          <TableHead className={th}>{done ? "Completed" : "Due"}</TableHead>
-          <TableHead className={th}>Lead</TableHead>
-          {showAssignee && <TableHead className={th}>Assignee</TableHead>}
-          {!done && <TableHead className={th} />}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((t) => {
-          const lead = embed<LeadEmbed>(t.lead);
-          const customer = lead ? embed<{ full_name: string | null }>(lead.customer) : null;
-          const when = done ? t.completed_at : t.due_at;
-          return (
-            <TableRow key={t.id}>
-              <TableCell className={td}>
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{t.title}</span>
-                  <CreatedVia via={t.created_via} />
-                </span>
-              </TableCell>
-              <TableCell className={`${td} text-slate-600`}>{titleCase(t.kind)}</TableCell>
-              <TableCell className={`${td} whitespace-nowrap`}>
-                {formatDateTime(when)}
-                <span className="ml-2 text-xs text-slate-500">{relativeTime(when, now)}</span>
-              </TableCell>
-              <TableCell className={td}>
-                {lead ? (
-                  <Link href={`/crm/leads/${lead.id}`} className="hover:underline">
-                    <span className="font-medium text-primary">{lead.lead_no}</span>
-                    {customer?.full_name && <span className="ml-2 text-slate-600">{customer.full_name}</span>}
-                  </Link>
-                ) : (
-                  <span className="text-slate-400">—</span>
-                )}
-              </TableCell>
-              {showAssignee && (
-                <TableCell className={td}>
-                  {(t.assignee_id && people.get(t.assignee_id)) || <span className="text-slate-400">—</span>}
-                </TableCell>
-              )}
-              {!done && (
-                <TableCell className={`${td} text-right`}>
-                  <TaskDoneButton taskId={t.id} />
-                </TableCell>
-              )}
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <ul aria-label={done ? "Completed tasks" : "Open tasks"} className="divide-y">
+      {rows.map((task) => {
+        const lead = embed<LeadEmbed>(task.lead);
+        const customer = lead ? embed<{ full_name: string | null }>(lead.customer) : null;
+        const when = done ? task.completed_at : task.due_at;
+        const timing = when && (done ? "Completed" : "Due");
+        const assignee = showAssignee && task.assignee_id ? people.get(task.assignee_id) : null;
+
+        return (
+          <li key={task.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto] md:items-center">
+            <div className="min-w-0">
+              <p className="break-words text-sm font-semibold">{task.title}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span>{titleCase(task.kind)}</span><CreatedVia via={task.created_via} />
+                {lead && <Link href={`/crm/leads/${lead.id}`} prefetch={false} className="min-w-0 break-words font-medium text-primary hover:underline">{customer?.full_name ? `${customer.full_name} · ` : ""}{lead.lead_no}</Link>}
+              </div>
+              {assignee && <p className="mt-1 break-words text-xs text-muted-foreground">Assigned to {assignee}</p>}
+            </div>
+            <div className="col-span-2 row-start-2 min-w-0 text-xs text-muted-foreground md:col-span-1 md:row-start-auto">
+              {when && <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1"><CalendarClock className="size-3.5 shrink-0" aria-hidden />{timing} <time dateTime={when} className="text-slate-700">{formatDateTime(when)}</time><span>({relativeTime(when, now)})</span></p>}
+            </div>
+            {!done && <div className="col-start-2 row-start-1 md:col-start-3"><TaskDoneButton taskId={task.id} /></div>}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -138,18 +106,15 @@ function Bucket({
   people: Map<string, string>;
   showAssignee: boolean;
 }) {
-  if (rows.length === 0) return null;
   return (
-    <section className="rounded-xl border bg-white">
-      <h2 className="flex items-center gap-2 px-4 pt-4 text-base font-semibold">
+    <section className="overflow-hidden rounded-xl border bg-white">
+      <h2 className="flex items-center gap-2 border-b px-4 py-3 text-base font-semibold">
         <span className={tone}>{title}</span>
-        <span className="font-normal text-slate-400">
+        <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-primary">
           {rows.length >= BUCKET ? `first ${BUCKET}` : formatCount(rows.length)}
         </span>
       </h2>
-      <div className="mt-2">
-        <TaskTable rows={rows} {...rest} />
-      </div>
+      {rows.length ? <TaskList rows={rows} {...rest} /> : <p className="px-4 py-4 text-sm text-muted-foreground">{title === "Today" ? "No tasks due today." : `No ${title.toLowerCase()} tasks.`}</p>}
     </section>
   );
 }
@@ -166,8 +131,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const tomorrowIso = endOfTodayIST(now).toISOString();
 
   const company = await activeCompanyId(s);
-  const cfg = await getCompanyConfig(company);
-  const people = new Map(cfg.staff.map((p) => [p.id, p.full_name]));
+  let teamLookupError = false;
 
   // Whose open tasks this view covers. null = everyone in scope (RLS still
   // limits it to tasks on leads this person can see).
@@ -179,14 +143,14 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       assignees = null;
       teamCompany = company;
     } else {
-      assignees = cfg.staff
-        .filter(
-          (p) =>
-            p.active &&
-            p.id !== s.id &&
-            (p.manager_id === s.id || (scope === "branch" && p.branch_id === s.profile.branch_id))
-        )
-        .map((p) => p.id);
+      let team = supabase.from("profiles").select("id").eq("active", true).neq("id", s.id);
+      if (company) team = team.eq("company_id", company);
+      team = scope === "branch"
+        ? team.or(`manager_id.eq.${s.id},branch_id.eq.${s.profile.branch_id}`)
+        : team.eq("manager_id", s.id);
+      const { data, error } = await team;
+      teamLookupError = Boolean(error);
+      assignees = (data ?? []).map((person) => person.id);
     }
   }
 
@@ -222,16 +186,22 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const t = rows(today);
   const u = rows(upcoming);
   const c = rows(completed);
-  const error = overdue.error ?? today.error ?? upcoming.error;
+  const error = teamLookupError || overdue.error || today.error || upcoming.error;
   const showAssignee = view === "team";
+  const displayedAssignees = [...new Set([...o, ...t, ...u].flatMap((task) => task.assignee_id ? [task.assignee_id] : []))];
+  const { data: peopleRows } = showAssignee && displayedAssignees.length
+    ? await supabase.from("profiles").select("id, full_name").in("id", displayedAssignees)
+    : { data: [] };
+  const people = new Map<string, string>((peopleRows ?? []).map((person) => [person.id, person.full_name]));
   const shared = { now, people, showAssignee };
 
   const tab = (key: "mine" | "team", label: string) => (
     <Link
       href={key === "team" ? "/crm/tasks?view=team" : "/crm/tasks"}
+      aria-current={view === key ? "page" : undefined}
       className={cn(
-        "rounded-full px-4 py-1.5 text-sm font-medium",
-        view === key ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+        "rounded-md px-4 py-1.5 text-sm font-semibold",
+        view === key ? "bg-secondary text-primary" : "text-slate-500 hover:text-slate-800"
       )}
     >
       {label}
@@ -257,16 +227,14 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       </PageHeader>
 
       {error ? (
-        <Empty title="Couldn't load tasks">{error.message}</Empty>
+        <Empty title="Couldn't load tasks">Reload the page to try again.</Empty>
       ) : noTeam ? (
         <Empty title="Nobody reports to you">Tasks of people whose manager you are show up here.</Empty>
-      ) : o.length + t.length + u.length === 0 ? (
-        <Empty title="No open tasks">{view === "mine" ? "You're all caught up." : "Your team is all caught up."}</Empty>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <Bucket title="Overdue" tone="text-rose-700" rows={o} {...shared} />
-          <Bucket title="Today" tone="text-slate-800" rows={t} {...shared} />
-          <Bucket title="Upcoming" tone="text-slate-600" rows={u} {...shared} />
+          <Bucket title="Today" tone="text-foreground" rows={t} {...shared} />
+          <Bucket title="Upcoming" tone="text-foreground" rows={u} {...shared} />
         </div>
       )}
 
@@ -275,7 +243,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-slate-700">
             Recently completed <span className="font-normal text-slate-400">last {DONE_SHOWN}</span>
           </summary>
-          <TaskTable rows={c} done {...shared} />
+          <TaskList rows={c} done {...shared} />
         </details>
       )}
     </div>
