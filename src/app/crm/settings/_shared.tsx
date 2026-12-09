@@ -20,8 +20,8 @@ export function PickCompany({ title, description }: { title: string; description
   return (
     <>
       <PageHeader title={title} description={description} />
-      <Empty title="Pick a company in the sidebar">
-        Settings are kept per company. Choose Galaxy Toyota, Hans Hyundai or Autocar Repair in the company picker.
+      <Empty title="Choose a company to continue">
+        Open the company picker in the navigation and select the company you want to manage.
       </Empty>
     </>
   );

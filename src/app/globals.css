@@ -4,11 +4,11 @@
 
 @layer base {
   :root {
-    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
     --font-display: var(--font-sans);
 
-    --background: 210 20% 98%;
-    --foreground: 222 30% 12%;
+    --background: 220 27% 97%;
+    --foreground: 224 33% 15%;
 
     --card: 0 0% 100%;
     --card-foreground: 222 30% 12%;
@@ -17,17 +17,17 @@
     --popover-foreground: 222 30% 12%;
 
     /* TSG blue: neutral across the three brands. */
-    --primary: 221 75% 42%;
+    --primary: 229 57% 43%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 40% 96%;
+    --secondary: 229 58% 95%;
     --secondary-foreground: 221 60% 28%;
 
     --muted: 220 16% 95%;
     --muted-foreground: 220 10% 42%;
 
-    --accent: 38 92% 50%;
-    --accent-foreground: 30 40% 15%;
+    --accent: 229 57% 95%;
+    --accent-foreground: 229 57% 36%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
@@ -36,7 +36,7 @@
     --input: 220 14% 86%;
     --ring: 221 75% 48%;
 
-    --radius: 0.7rem;
+    --radius: 0.625rem;
   }
 
   * {
@@ -44,6 +44,10 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+  }
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
   }
   h1, h2, h3, h4 {
     @apply tracking-tight;

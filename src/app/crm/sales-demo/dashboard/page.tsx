@@ -14,12 +14,12 @@ export default async function SalesDashboardPage() {
 
   return (
     <>
-      <header className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-8">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b pb-5">
         <div>
           <p className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-600">
             <LayoutDashboard className="h-4 w-4 text-primary" aria-hidden /> Sales demo
           </p>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Sales dashboard</h1>
+          <h1 className="text-[1.75rem] font-semibold leading-tight text-foreground sm:text-[2rem]">Sales dashboard</h1>
         </div>
         <nav aria-label="Sales demo" className="flex flex-wrap gap-2">
           <Button asChild variant="outline"><Link href="/crm/sales-demo"><Columns3 className="h-4 w-4" aria-hidden /> Pipeline</Link></Button>

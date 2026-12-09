@@ -43,10 +43,10 @@ export function NotificationBell({ notifications }: { notifications: Notificatio
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel>Notifications</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {notifications.length === 0 && <div className="px-2 py-6 text-center text-sm text-slate-500">Nothing yet</div>}
+        {notifications.length === 0 && <div className="px-2 py-6 text-center text-sm text-slate-500">No notifications yet</div>}
         {notifications.map((n) => (
           <DropdownMenuItem key={n.id} asChild>
             <Link href={n.link ?? "/crm"} className="flex flex-col items-start gap-0.5">

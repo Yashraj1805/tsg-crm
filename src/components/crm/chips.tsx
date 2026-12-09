@@ -1,4 +1,4 @@
-import { Bot, Flame, User } from "lucide-react";
+import { Bot, Flame, Inbox, User } from "lucide-react";
 import { ACTOR_LABELS, ACTOR_STYLES, CATEGORY_STYLES, TEMPERATURE_STYLES } from "@/lib/constants";
 import type { ActorType, StageCategory, Temperature } from "@/lib/types/crm";
 import { cn } from "@/lib/utils";
@@ -38,21 +38,22 @@ export function PageHeader({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b pb-5">
       <div>
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        {description && <p className="mt-1 text-sm text-slate-500">{description}</p>}
+        <h1 className="break-words text-[1.75rem] font-semibold leading-tight text-foreground sm:text-[2rem]">{title}</h1>
+        {description && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>}
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
-    </div>
+    </header>
   );
 }
 
 export function Empty({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed bg-white px-6 py-12 text-center">
-      <p className="font-medium text-slate-700">{title}</p>
-      {children && <div className="mt-1 text-sm text-slate-500">{children}</div>}
+    <div className="rounded-xl border bg-white px-5 py-10 text-center">
+      <span className="mx-auto mb-3 grid size-10 place-items-center rounded-lg bg-secondary text-primary"><Inbox className="size-5" aria-hidden /></span>
+      <p className="font-semibold text-foreground">{title}</p>
+      {children && <div className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">{children}</div>}
     </div>
   );
 }

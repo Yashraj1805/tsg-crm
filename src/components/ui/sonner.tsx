@@ -5,8 +5,7 @@ import { Toaster as Sonner } from "sonner";
 export function Toaster() {
   return (
     <Sonner
-      position="top-center"
-      expand
+      position="bottom-right"
       richColors
       closeButton
       gap={10}
@@ -14,7 +13,7 @@ export function Toaster() {
         duration: 4500,
         classNames: {
           toast:
-            "flex w-[min(92vw,380px)] items-start gap-3 rounded-xl border bg-background p-4 text-foreground shadow-lg",
+            "flex w-full items-start gap-3 rounded-xl border bg-background p-4 text-foreground shadow-lg",
           content: "flex-1 min-w-0",
           title: "text-sm font-semibold leading-snug break-words",
           description:

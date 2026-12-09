@@ -68,7 +68,7 @@ function TaskTable({
   const th = "h-9 px-3";
   const td = "px-3 py-2";
   return (
-    <Table>
+    <Table className="min-w-[35rem]" aria-label={done ? "Completed tasks" : "Open tasks"}>
       <TableHeader>
         <TableRow>
           <TableHead className={th}>Task</TableHead>
@@ -141,7 +141,7 @@ function Bucket({
   if (rows.length === 0) return null;
   return (
     <section className="rounded-xl border bg-white">
-      <h2 className="flex items-center gap-2 px-4 pt-4 text-sm font-semibold">
+      <h2 className="flex items-center gap-2 px-4 pt-4 text-base font-semibold">
         <span className={tone}>{title}</span>
         <span className="font-normal text-slate-400">
           {rows.length >= BUCKET ? `first ${BUCKET}` : formatCount(rows.length)}
@@ -249,7 +249,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         }
       >
         {canTeam && (
-          <nav className="inline-flex rounded-full bg-slate-100 p-1">
+          <nav aria-label="Task assignment" className="inline-flex rounded-lg border bg-white p-1">
             {tab("mine", "Mine")}
             {tab("team", "Team")}
           </nav>

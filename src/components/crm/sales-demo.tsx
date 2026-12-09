@@ -66,7 +66,7 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
       <PageHeader title="Sales workspace" description="Private demo · Use fictional data only">
         <Button onClick={newRecord}><Plus className="h-4 w-4" /> New {labels[view]}</Button>
       </PageHeader>
-      <nav aria-label="Sales workspace" className="mb-5 flex flex-wrap gap-2 border-b border-slate-200">
+      <nav aria-label="Sales workspace" className="mb-5 flex flex-wrap gap-x-1 gap-y-0.5 rounded-xl border bg-white px-2">
         <Link href="/crm/sales-demo/dashboard" className="flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <LayoutDashboard className="h-4 w-4" aria-hidden />Dashboard
         </Link>
@@ -90,7 +90,7 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
               {SALES_STAGES.map((stage) => {
                 const cards = deals.filter((deal) => deal.stage === stage.id);
                 return (
-                  <section key={stage.id} aria-label={stage.label} className="min-h-40 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <section key={stage.id} aria-label={stage.label} className="min-h-40 rounded-xl border bg-muted/50 p-3">
                     <div className="mb-3 flex items-center gap-2">
                       <span className={cn("h-2 w-2 rounded-full", stage.dot)} aria-hidden />
                       <h3 className="text-sm font-semibold">{stage.label}</h3>

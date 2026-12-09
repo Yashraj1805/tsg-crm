@@ -75,10 +75,10 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
         </div>
       </PageHeader>
 
-      <div className="flex gap-3 overflow-x-auto pb-4">
+      <div role="region" aria-label="Pipeline stages" tabIndex={0} className="flex snap-x gap-3 overflow-x-auto pb-4 focus-visible:-outline-offset-2">
         {columns.map(({ stage, count, cards }) => (
-          <div key={stage.id} className={cn("flex w-64 shrink-0 flex-col rounded-xl border", stage.category === "open" ? "bg-slate-100/70" : "bg-white")}>
-            <div className="flex items-center justify-between border-b px-3 py-2">
+          <div key={stage.id} className={cn("flex w-[min(17rem,80vw)] shrink-0 snap-start flex-col overflow-hidden rounded-xl border", stage.category === "open" ? "bg-slate-100/70" : "bg-white")}>
+            <div className="flex items-center justify-between gap-2 border-b bg-white px-3 py-3">
               <span className="text-sm font-semibold">{stage.name}</span>
               <span
                 className={cn(
@@ -99,7 +99,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                   <Link
                     key={c.id}
                     href={`/crm/leads/${c.id}`}
-                    className={cn("block rounded-lg border bg-white p-2.5 text-sm shadow-sm hover:border-primary", c.needs_human && "border-amber-300")}
+                    className={cn("block rounded-lg border bg-white p-3 text-sm hover:border-primary/50", c.needs_human && "border-amber-300")}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="truncate font-medium">{customer?.full_name ?? displayPhone(customer?.phone)}</span>
