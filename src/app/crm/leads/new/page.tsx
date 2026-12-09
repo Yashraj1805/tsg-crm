@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import type { Metadata } from "next";
 import { activeCompanyId, requireUser } from "@/lib/auth";
 import { getCompanyConfig } from "@/lib/crm-data";
@@ -13,9 +15,12 @@ export default async function NewLeadPage() {
 
   return (
     <div className="max-w-3xl">
+      <Link href="/crm/leads" className="mb-3 inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline">
+        <ArrowLeft className="size-4" aria-hidden /> Leads
+      </Link>
       <PageHeader
         title="New lead"
-        description="Walk-in, phone call or referral. If this customer already has an open lead in the pipeline, the enquiry is added to it instead of creating a duplicate."
+        description="Record a walk-in, phone enquiry or referral. Repeat enquiries are added to the existing open lead in the same pipeline."
       />
       <NewLeadForm
         fixedCompanyId={s.profile.role === "group_admin" ? companyId : s.profile.company_id}

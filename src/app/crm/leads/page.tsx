@@ -16,11 +16,14 @@ const sel = "h-10 w-full min-w-0 rounded-lg border border-input bg-white px-3 te
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<LeadFilters> }) {
   const s = await requireUser();
   const f = await searchParams;
-  const companyId = await activeCompanyId(s);
-  const cfg = await getCompanyConfig(companyId);
+  const activeCompany = await activeCompanyId(s);
+  const visibleConfig = await getCompanyConfig(activeCompany);
+  const filterCompany = !activeCompany && visibleConfig.companies.find((company) => company.id === f.company);
+  const companyId = activeCompany || (filterCompany ? filterCompany.id : null);
+  const cfg = filterCompany ? await getCompanyConfig(companyId) : visibleConfig;
   const ix = indexConfig(cfg);
-  const { rows, next } = await fetchLeadPage(companyId, s.id, f);
-  const campaigns = await fetchDistinctCampaigns(companyId);
+  const { rows, next, error } = await fetchLeadPage(companyId, s.id, f);
+  const campaigns = error ? (f.campaign ? [f.campaign] : []) : await fetchDistinctCampaigns(companyId);
 
   const pipeline = f.pipeline ? ix.pipeline.get(f.pipeline) : undefined;
   const nextHref = next ? `?${new URLSearchParams({ ...stripEmpty(f), cursor: next })}` : null;
@@ -60,12 +63,23 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             <Button asChild variant="ghost"><Link href="/crm/leads">Reset</Link></Button>
           </div>
         </div>
-        <details className="group border-t" open={Boolean(f.pipeline || f.stage || f.temp || f.handler || f.owner || f.source || f.campaign || f.sort) || undefined}>
+        <details className="group border-t" open={Boolean(filterCompany || f.pipeline || f.stage || f.temp || f.handler || f.owner || f.source || f.campaign || f.sort) || undefined}>
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-primary [&::-webkit-details-marker]:hidden">
             <SlidersHorizontal className="size-4" aria-hidden /> More filters
             <ChevronDown className="ml-auto size-4 group-open:rotate-180" aria-hidden />
           </summary>
           <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2 xl:grid-cols-4">
+            {!activeCompany && visibleConfig.companies.length > 1 && (
+              <div className="min-w-0 space-y-1 text-sm font-medium">
+                <label htmlFor="lead-filter-company">Company</label>
+                <select id="lead-filter-company" name="company" defaultValue={filterCompany ? filterCompany.id : ""} className={sel}>
+                  <option value="">All companies</option>
+                  {visibleConfig.companies.map((company) => (
+                    <option key={company.id} value={company.id}>{company.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="min-w-0 space-y-1 text-sm font-medium">
               <label htmlFor="lead-filter-pipeline">Pipeline</label>
               <select id="lead-filter-pipeline" name="pipeline" defaultValue={f.pipeline ?? ""} className={sel}>
@@ -162,7 +176,19 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         </details>
       </form>
 
-      {rows.length === 0 ? (
+      {error ? (
+        <Empty title={error === "timeout" ? "Leads took too long to load" : "Could not load leads"}>
+          <p>{error === "timeout" ? "Try one company or search for a specific lead." : "Try loading the same filters again."}</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button asChild size="sm" variant="outline"><Link href={`?${new URLSearchParams(stripEmpty(f))}`}>Try again</Link></Button>
+            {!activeCompany && !filterCompany && visibleConfig.companies.map((company) => (
+              <Button asChild key={company.id} size="sm" variant="outline">
+                <Link href={`?${new URLSearchParams({ ...stripEmpty({ ...f, cursor: undefined }), company: company.id })}`}>{company.name}</Link>
+              </Button>
+            ))}
+          </div>
+        </Empty>
+      ) : rows.length === 0 ? (
         <Empty title="No leads match">Try another filter, or check the spelling of the lead number.</Empty>
       ) : (
         <LeadTable rows={rows} ix={ix} showCompany={!companyId} />
