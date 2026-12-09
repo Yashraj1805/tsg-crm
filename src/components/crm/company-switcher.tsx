@@ -10,10 +10,10 @@ export function CompanySwitcher({ companies, value }: { companies: Company[]; va
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
-    <label className="block text-xs text-slate-500">
+    <label className="block text-xs font-semibold text-muted-foreground">
       Company
       <select
-        className="mt-1 block w-full rounded-lg border bg-white px-2 py-1.5 text-sm text-slate-900 disabled:opacity-60"
+        className="mt-1 block w-full h-10 rounded-lg border border-input bg-background px-2.5 text-sm font-medium text-foreground disabled:opacity-60"
         value={value ?? "all"}
         disabled={pending}
         onChange={(e) =>

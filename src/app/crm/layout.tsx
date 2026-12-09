@@ -21,7 +21,8 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
   const shown = s.company ?? (companies ?? []).find((c: Company) => c.id === active) ?? null;
 
   return (
-    <div className="min-h-screen bg-slate-50 md:flex">
+    <div className="min-h-screen bg-background lg:flex">
+      <a href="#crm-main" className="sr-only z-50 rounded-lg bg-white p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-3">Skip to content</a>
       <Sidebar
         name={s.profile.full_name}
         role={s.profile.role}
@@ -30,8 +31,8 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
         activeCompanyId={active}
         notifications={(notifications ?? []) as Notification[]}
       />
-      <main className="min-w-0 flex-1">
-        <div className="mx-auto w-full max-w-screen-2xl px-4 py-6 sm:px-6 lg:px-8">{children}</div>
+      <main id="crm-main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        <div className="mx-auto w-full max-w-screen-2xl px-4 pb-12 pt-6 sm:px-6 sm:pt-8 xl:px-9">{children}</div>
       </main>
     </div>
   );

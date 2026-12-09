@@ -16,7 +16,7 @@ const Table = React.forwardRef<
     wrapperClassName?: string;
   }
 >(({ className, wrapperClassName, ...props }, ref) => (
-  <div className={cn("relative w-full overflow-x-auto", wrapperClassName)}>
+  <div className={cn("relative w-full overflow-x-auto focus-visible:-outline-offset-2", wrapperClassName)} tabIndex={0}>
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-sm", className)}
@@ -30,7 +30,7 @@ const TableHeader = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />
+  <thead ref={ref} className={cn("bg-background [&_tr]:border-b", className)} {...props} />
 ));
 TableHeader.displayName = "TableHeader";
 
@@ -68,7 +68,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-11 px-4 text-left align-middle text-xs font-semibold uppercase tracking-wide text-muted-foreground",
+      "h-10 px-4 text-left align-middle text-xs font-semibold text-slate-600",
       className
     )}
     {...props}

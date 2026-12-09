@@ -33,7 +33,7 @@ export function DailyLeadsChart({ data }: { data: { day: string; created: number
             formatter={(v) => [new Intl.NumberFormat("en-IN").format(Number(v)), "New leads"]}
             contentStyle={{ borderRadius: 8, border: "1px solid hsl(var(--border))", fontSize: 12 }}
           />
-          <Bar dataKey="created" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} maxBarSize={28} />
+          <Bar isAnimationActive={false} dataKey="created" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} maxBarSize={28} />
         </BarChart>
       </ResponsiveContainer>
     </div>

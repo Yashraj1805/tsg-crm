@@ -91,13 +91,13 @@ export default async function CustomersPage({
     <div>
       <PageHeader
         title="Customers"
-        description="One record per person across the group. Search by phone or by the start of a name."
+        description="Search by phone number or the start of a customer’s name."
       />
 
-      <form method="get" className="mb-4 flex max-w-xl gap-2">
-        <div className="relative flex-1">
+      <form method="get" className="mb-4 flex max-w-2xl flex-wrap items-center gap-2 rounded-xl border bg-white p-3">
+        <div className="relative min-w-[12rem] flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input name="q" defaultValue={q} placeholder="98100 00001 or Rajesh" className="pl-10" autoComplete="off" />
+          <Input name="q" defaultValue={q} aria-label="Search customers" placeholder="Name or phone number" className="pl-10" autoComplete="off" />
         </div>
         <Button type="submit">Search</Button>
         {q && (
@@ -114,7 +114,7 @@ export default async function CustomersPage({
           {q && !isPhone && "Name search matches the start of the name. Try the phone number instead."}
         </Empty>
       ) : (
-        <div className="rounded-xl border bg-white">
+        <div className="overflow-hidden rounded-xl border bg-white">
           <Table>
             <TableHeader>
               <TableRow>

@@ -48,10 +48,10 @@ export function Section({
   return (
     <section className={cn("rounded-xl border bg-white", className)}>
       {(title || actions) && (
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-4 sm:px-5">
           <div>
-            {title && <h2 className="text-sm font-semibold text-slate-900">{title}</h2>}
-            {description && <p className="mt-0.5 text-xs text-slate-500">{description}</p>}
+            {title && <h2 className="text-base font-semibold text-foreground">{title}</h2>}
+            {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
@@ -74,7 +74,7 @@ export function Field({
 }) {
   return (
     <label className={cn("block space-y-1", className)}>
-      <span className="text-xs font-medium text-slate-600">{label}</span>
+      <span className="text-sm font-medium text-slate-700">{label}</span>
       {children}
       {hint && <span className="block text-[11px] text-slate-400">{hint}</span>}
     </label>
@@ -82,7 +82,7 @@ export function Field({
 }
 
 export const inputCls =
-  "h-9 w-full rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-900 outline-none focus:border-primary disabled:bg-slate-50 disabled:text-slate-500";
+  "h-10 w-full rounded-lg border border-input bg-white px-3 text-sm text-foreground focus:border-primary disabled:bg-slate-50 disabled:text-slate-500";
 
 export function TextInput({ className, ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(inputCls, className)} />;

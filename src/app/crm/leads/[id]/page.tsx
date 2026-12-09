@@ -71,7 +71,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="rounded-xl border bg-white p-5">
+      <div className="rounded-xl border bg-white p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
@@ -82,7 +82,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               <span>{pipeline.name}</span>
               {lead.enquiry_count > 1 && <span className="chip bg-slate-50 text-slate-600 ring-slate-200">{lead.enquiry_count} enquiries</span>}
             </div>
-            <h1 className="text-2xl font-semibold">
+            <h1 className="break-words text-2xl font-semibold sm:text-3xl">
               <Link href={`/crm/customers/${customer.id}`} className="hover:underline">
                 {customer.full_name ?? "Unnamed customer"}
               </Link>
@@ -103,8 +103,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
               <ScoreBar score={lead.score} />
             </div>
           </div>
-          <div className="flex flex-col items-end gap-2">
-            <div className="flex gap-2">
+          <div className="flex min-w-0 flex-col items-start gap-2 2xl:items-end">
+            <div className="flex flex-wrap gap-2">
               <a href={`tel:${customer.phone}`} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm hover:bg-slate-50">
                 <Phone className="h-4 w-4" /> {displayPhone(customer.phone)}
               </a>
@@ -156,8 +156,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-6">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)]">
+        <div className="min-w-0 space-y-6">
           <WhatsAppChat leadId={lead.id} messages={waMessages} connected={waConnected} withinSession={withinSession} />
           {lead.stage_category === "open" && <LogActivityForm leadId={lead.id} />}
           <Timeline activities={allActs} ix={ix} />
