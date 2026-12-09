@@ -29,7 +29,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const { pipeline: wanted } = await searchParams;
   const companyId = await activeCompanyId(s);
   const supabase = await createClient();
-  let pipelineQuery = supabase.from("pipelines").select("id, name, company:companies(code)").eq("active", true).order("sort");
+  let pipelineQuery = supabase.from("pipelines").select("id, name, company:companies!pipelines_company_id_fkey(code)").eq("active", true).order("sort");
   if (companyId) pipelineQuery = pipelineQuery.eq("company_id", companyId);
   const { data: pipelineRows, error: pipelinesError } = await pipelineQuery;
   const pipelines = (pipelineRows ?? []) as (Pick<Pipeline, "id" | "name"> & { company: unknown })[];
