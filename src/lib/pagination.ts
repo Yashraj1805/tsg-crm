@@ -31,3 +31,14 @@ export function decodeCursor(raw: string | null | undefined): Cursor | null {
 export function cursorFilter(c: Cursor): string {
   return `created_at.lt.${c.t},and(created_at.eq.${c.t},id.lt.${c.id})`;
 }
+
+
+/** Postgres sorts timestamps at microsecond precision and breaks ties by UUID. */
+export function compareNewestFirst(a: { created_at: string; id: string }, b: { created_at: string; id: string }): number {
+  const milliseconds = Date.parse(b.created_at) - Date.parse(a.created_at);
+  if (milliseconds) return milliseconds;
+  const fraction = (value: string) => Number((/\.(\d+)/.exec(value)?.[1] ?? "").padEnd(6, "0"));
+  const microseconds = fraction(b.created_at) - fraction(a.created_at);
+  if (microseconds) return microseconds;
+  return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+}

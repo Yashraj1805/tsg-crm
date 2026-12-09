@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { ChevronDown, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { activeCompanyId, requireUser } from "@/lib/auth";
@@ -20,13 +21,17 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   const visibleConfig = await getCompanyConfig(activeCompany);
   const filterCompany = !activeCompany && visibleConfig.companies.find((company) => company.id === f.company);
   const companyId = activeCompany || (filterCompany ? filterCompany.id : null);
-  const cfg = filterCompany ? await getCompanyConfig(companyId) : visibleConfig;
+  const cfg = filterCompany ? {
+    ...visibleConfig,
+    pipelines: visibleConfig.pipelines.filter((pipeline) => pipeline.company_id === companyId),
+    sources: visibleConfig.sources.filter((source) => source.company_id === companyId),
+    staff: visibleConfig.staff.filter((person) => person.company_id === companyId),
+  } : visibleConfig;
   const ix = indexConfig(cfg);
-  const { rows, next, error } = await fetchLeadPage(companyId, s.id, f);
-  const campaigns = error ? (f.campaign ? [f.campaign] : []) : await fetchDistinctCampaigns(companyId);
+  const { rows, next, error } = await fetchLeadPage(companyId, s.id, f, visibleConfig.companies.map((company) => company.id));
 
   const pipeline = f.pipeline ? ix.pipeline.get(f.pipeline) : undefined;
-  const nextHref = next ? `?${new URLSearchParams({ ...stripEmpty(f), cursor: next })}` : null;
+  const nextHref = next ? `/crm/leads?${new URLSearchParams({ ...stripEmpty(f), cursor: next })}` : null;
 
   return (
     <>
@@ -155,14 +160,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
             </div>
             <div className="min-w-0 space-y-1 text-sm font-medium">
               <label htmlFor="lead-filter-campaign">Campaign</label>
-              <select id="lead-filter-campaign" name="campaign" defaultValue={f.campaign ?? ""} className={sel}>
-                <option value="">All campaigns</option>
-                {campaigns.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <Suspense fallback={<CampaignSelect selected={f.campaign} options={[]} />}>
+                {error ? <CampaignSelect selected={f.campaign} options={[]} /> : <CampaignOptions companyId={companyId} selected={f.campaign} />}
+              </Suspense>
             </div>
             <div className="min-w-0 space-y-1 text-sm font-medium">
               <label htmlFor="lead-filter-sort">Sort by</label>
@@ -180,7 +180,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         <Empty title={error === "timeout" ? "Leads took too long to load" : "Could not load leads"}>
           <p>{error === "timeout" ? "Try one company or search for a specific lead." : "Try loading the same filters again."}</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Button asChild size="sm" variant="outline"><Link href={`?${new URLSearchParams(stripEmpty(f))}`}>Try again</Link></Button>
+            <Button asChild size="sm" variant="outline"><a href={`/crm/leads?${new URLSearchParams(stripEmpty(f))}`}>Try again</a></Button>
             {!activeCompany && !filterCompany && visibleConfig.companies.map((company) => (
               <Button asChild key={company.id} size="sm" variant="outline">
                 <Link href={`?${new URLSearchParams({ ...stripEmpty({ ...f, cursor: undefined }), company: company.id })}`}>{company.name}</Link>
@@ -196,19 +196,33 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
       <div className="mt-4 flex justify-between text-sm">
         {f.cursor ? (
-          <Link href={`?${new URLSearchParams(stripEmpty({ ...f, cursor: undefined }))}`} className="text-primary hover:underline">
+          <a href={`/crm/leads?${new URLSearchParams(stripEmpty({ ...f, cursor: undefined }))}`} className="text-primary hover:underline">
             ← Back to newest
-          </Link>
+          </a>
         ) : (
           <span />
         )}
         {nextHref && (
-          <Link href={nextHref} className="text-primary hover:underline">
+          <a href={nextHref} className="text-primary hover:underline">
             Older leads →
-          </Link>
+          </a>
         )}
       </div>
     </>
+  );
+}
+
+async function CampaignOptions({ companyId, selected }: { companyId: string | null; selected?: string }) {
+  return <CampaignSelect selected={selected} options={await fetchDistinctCampaigns(companyId)} />;
+}
+
+function CampaignSelect({ selected, options }: { selected?: string; options: string[] }) {
+  const values = selected && !options.includes(selected) ? [selected, ...options] : options;
+  return (
+    <select id="lead-filter-campaign" name="campaign" defaultValue={selected ?? ""} className={sel}>
+      <option value="">All campaigns</option>
+      {values.map((campaign) => <option key={campaign} value={campaign}>{campaign}</option>)}
+    </select>
   );
 }
 

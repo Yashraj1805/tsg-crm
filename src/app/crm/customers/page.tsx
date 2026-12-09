@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChevronRight, Search } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Search, UserRound } from "lucide-react";
 import { activeCompanyId, requireUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { cursorFilter, decodeCursor, encodeCursor } from "@/lib/pagination";
@@ -8,7 +8,6 @@ import { displayPhone, formatDate } from "@/lib/utils";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const PAGE = 50;
 
@@ -94,10 +93,13 @@ export default async function CustomersPage({
         description="Search by phone number or the start of a customer’s name."
       />
 
-      <form method="get" className="mb-4 flex max-w-2xl flex-wrap items-center gap-2 rounded-xl border bg-white p-3">
-        <div className="relative min-w-[12rem] flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input name="q" defaultValue={q} aria-label="Search customers" placeholder="Name or phone number" className="pl-10" autoComplete="off" />
+      <form method="get" className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4">
+        <div className="w-full max-w-xl space-y-1.5 sm:flex-1">
+          <label htmlFor="customer-search" className="block text-sm font-semibold">Search customers</label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input id="customer-search" name="q" defaultValue={q} placeholder="Name or phone number" className="pl-10" autoComplete="off" />
+          </div>
         </div>
         <Button type="submit">Search</Button>
         {q && (
@@ -114,39 +116,32 @@ export default async function CustomersPage({
           {q && !isPhone && "Name search matches the start of the name. Try the phone number instead."}
         </Empty>
       ) : (
-        <div className="overflow-hidden rounded-xl border bg-white">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="h-10 px-3">Name</TableHead>
-                <TableHead className="h-10 px-3">Phone</TableHead>
-                <TableHead className="h-10 px-3">City</TableHead>
-                <TableHead className="h-10 px-3">Created</TableHead>
-                <TableHead className="h-10 px-3 text-right">DND</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell className="px-3 py-2.5">
-                    <Link href={`/crm/customers/${c.id}`} className="font-medium text-slate-900 hover:text-primary">
-                      {c.full_name || <span className="text-slate-400">Unnamed</span>}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="px-3 py-2.5 tabular-nums">{displayPhone(c.phone)}</TableCell>
-                  <TableCell className="px-3 py-2.5 text-slate-600">{c.city ?? "—"}</TableCell>
-                  <TableCell className="px-3 py-2.5 text-slate-500">{formatDate(c.created_at)}</TableCell>
-                  <TableCell className="px-3 py-2.5 text-right">
-                    {c.dnd && <span className="chip bg-rose-50 text-rose-700 ring-rose-200">DND</span>}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <section aria-label="Customer directory" className="overflow-hidden rounded-xl border bg-white">
+          <div aria-hidden className="hidden grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] gap-3 border-b bg-background px-4 py-3 text-xs font-semibold text-muted-foreground md:grid">
+            <span>Customer</span><span>Phone</span><span>City</span><span>Added</span><span>Contact status</span>
+          </div>
+          <ul className="divide-y">
+            {rows.map((customer) => (
+              <li key={customer.id} className="grid grid-cols-2 items-start gap-x-3 gap-y-2 px-4 py-3 text-sm md:grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,.8fr)_minmax(0,.85fr)] md:items-center">
+                <div className="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary text-primary"><UserRound className="size-4" aria-hidden /></span>
+                  <Link href={`/crm/customers/${customer.id}`} prefetch={false} className="inline-flex min-w-0 items-start gap-1 font-semibold text-primary hover:underline">
+                    <span className="break-words">{customer.full_name || "Unnamed customer"}</span><ArrowUpRight className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  </Link>
+                </div>
+                <div className="min-w-0 break-words tabular-nums"><span className="block text-xs text-muted-foreground md:sr-only">Phone</span>{displayPhone(customer.phone)}</div>
+                <div className="min-w-0 break-words"><span className="block text-xs text-muted-foreground md:sr-only">City</span>{customer.city ?? "—"}</div>
+                <div className="min-w-0 text-slate-600"><span className="block text-xs text-muted-foreground md:sr-only">Added</span><time dateTime={customer.created_at}>{formatDate(customer.created_at)}</time></div>
+                <div className="min-w-0">
+                  {customer.dnd && <span className="inline-block rounded-md bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">Do not contact</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
-      <div className="mt-4 flex items-center justify-between text-sm">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
         <span className="text-slate-500">
           {q && rows.length === PAGE ? `Showing the first ${PAGE} matches. Narrow the search to see others.` : ""}
         </span>
