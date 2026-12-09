@@ -8,6 +8,7 @@ import type { Lead } from "@/lib/types/crm";
 export type LeadRow = Lead & { customer: { full_name: string | null; phone: string } | null };
 
 export type LeadFilters = {
+  company?: string;
   pipeline?: string;
   stage?: string;
   status?: string; // open | won | lost | junk | all
@@ -24,6 +25,8 @@ export type LeadFilters = {
 const UUID = /^[0-9a-f-]{36}$/i;
 export const PAGE_SIZE = 50;
 
+type LeadPageResult = { rows: LeadRow[]; next: string | null; error?: "timeout" | "query" };
+
 const LEAD_COLUMNS =
   "id, lead_no, company_id, branch_id, pipeline_id, stage_id, stage_category, stage_reason_id, customer_id, source_id, campaign, temperature, score, interest_model_id, handler, ai_agent_id, owner_id, needs_human, handoff_reason, attempts, enquiry_count, next_followup_at, last_activity_at, stage_changed_at, created_at, customer:customers(full_name, phone)";
 
@@ -37,7 +40,7 @@ export async function fetchLeadPage(
   companyId: string | null,
   userId: string,
   f: LeadFilters
-): Promise<{ rows: LeadRow[]; next: string | null }> {
+): Promise<LeadPageResult> {
   const supabase = await createClient();
   let q = supabase.from("leads").select(LEAD_COLUMNS);
 
@@ -59,7 +62,8 @@ export async function fetchLeadPage(
   if (term) {
     const phone = normalizePhone(term);
     if (phone) {
-      const { data: c } = await supabase.from("customers").select("id").eq("phone", phone).maybeSingle();
+      const { data: c, error } = await supabase.from("customers").select("id").eq("phone", phone).maybeSingle();
+      if (error) return leadQueryFailure(error);
       if (!c) return { rows: [], next: null };
       q = q.eq("customer_id", c.id);
     } else {
@@ -74,7 +78,7 @@ export async function fetchLeadPage(
       .order("score", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
       .limit(PAGE_SIZE);
-    if (error) throw new Error(error.message);
+    if (error) return leadQueryFailure(error);
     return { rows: (data ?? []) as unknown as LeadRow[], next: null };
   }
 
@@ -82,7 +86,7 @@ export async function fetchLeadPage(
   // the "hottest first" sort above, for triage rather than deep paging.
   if (f.sort === "stuck") {
     const { data, error } = await q.order("stage_changed_at", { ascending: true }).limit(PAGE_SIZE);
-    if (error) throw new Error(error.message);
+    if (error) return leadQueryFailure(error);
     return { rows: (data ?? []) as unknown as LeadRow[], next: null };
   }
 
@@ -93,13 +97,19 @@ export async function fetchLeadPage(
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(PAGE_SIZE + 1);
-  if (error) throw new Error(error.message);
+  if (error) return leadQueryFailure(error);
 
   const rows = (data ?? []) as unknown as LeadRow[];
   const more = rows.length > PAGE_SIZE;
   const page = more ? rows.slice(0, PAGE_SIZE) : rows;
   const last = page[page.length - 1];
   return { rows: page, next: more && last ? encodeCursor({ t: last.created_at, id: last.id }) : null };
+}
+
+function leadQueryFailure(error: { code: string; message: string }): LeadPageResult {
+  console.error("Lead list query failed", { code: error.code, message: error.message });
+  const failure = error.code === "57014" ? "timeout" : "query";
+  return { rows: [], next: null, error: failure };
 }
 
 /**
