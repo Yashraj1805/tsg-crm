@@ -2,16 +2,17 @@
 
 import { cloneElement, useId, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
 import Link from "next/link";
-import { Building2, CheckSquare, Columns3, FlaskConical, LayoutDashboard, Plus, Users } from "lucide-react";
+import { Building2, CheckSquare, Columns3, FlaskConical, Inbox, LayoutDashboard, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
+import { DemoEnquiryProvenance } from "@/components/crm/demo-enquiry-provenance";
 import { DemoDealTimeline } from "@/components/crm/demo-deal-timeline";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { openSalesDemo, moveDemoDeal, saveDemoSalesRecord } from "@/lib/actions/demo-sales-actions";
-import { DEMO_SALES_OWNERS, SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal } from "@/lib/demo-sales";
+import { DEMO_SALES_OWNERS, SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal, type DemoEnquiry } from "@/lib/demo-sales";
 import { cn, formatDate } from "@/lib/utils";
 
 type View = "deal" | "contact" | "account";
@@ -19,7 +20,7 @@ type Editor =
   | { kind: "deal"; record?: DemoDeal; initialStage?: DemoDeal["stage"]; openActivity?: boolean }
   | { kind: "contact"; record?: DemoContact }
   | { kind: "account"; record?: DemoAccount };
-type SalesData = { accounts: DemoAccount[]; contacts: DemoContact[]; deals: DemoDeal[]; activityDeal?: DemoDeal };
+type SalesData = { accounts: DemoAccount[]; contacts: DemoContact[]; deals: DemoDeal[]; activityDeal?: DemoDeal; enquiries: DemoEnquiry[] };
 
 const labels = { deal: "deal", contact: "contact", account: "account" } as const;
 const tabs = [
@@ -47,14 +48,17 @@ export function OpenSalesDemo() {
   );
 }
 
-export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData) {
+export function SalesDemo({ accounts, contacts, deals, activityDeal, enquiries }: SalesData) {
   const [view, setView] = useState<View>("deal");
   const [editor, setEditor] = useState<Editor | null>(activityDeal ? { kind: "deal", record: activityDeal, openActivity: true } : null);
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const contactById = new Map(contacts.map((contact) => [contact.id, contact]));
 
+  const editedDealId = editor?.kind === "deal" ? editor.record?.id : undefined;
+  const enquiry = editedDealId ? enquiries.find((item) => item.deal_id === editedDealId) : undefined;
+
   function newRecord() {
-    if (view === "deal" && !accounts.length) {
+    if (view === "deal" && !accounts.length && !contacts.length) {
       setEditor({ kind: "account" });
       return;
     }
@@ -69,6 +73,9 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
       <nav aria-label="Sales workspace" className="mb-5 flex flex-wrap gap-x-1 gap-y-0.5 rounded-xl border bg-white px-2">
         <Link href="/crm/sales-demo/dashboard" className="flex items-center gap-2 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <LayoutDashboard className="h-4 w-4" aria-hidden />Dashboard
+        </Link>
+        <Link href="/crm/sales-demo/enquiries" className="flex items-center gap-2 px-3 py-3 text-sm font-medium text-slate-600 hover:text-primary">
+          <Inbox className="size-4" aria-hidden />Enquiries
         </Link>
         {tabs.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-current={view === id ? "page" : undefined}
@@ -98,14 +105,14 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
                     </div>
                     <div className="space-y-2">
                       {cards.map((deal) => (
-                        <DealCard key={deal.id} deal={deal} account={accountById.get(deal.account_id)?.name}
+                        <DealCard key={deal.id} deal={deal} account={deal.account_id ? accountById.get(deal.account_id)?.name : undefined}
                           contact={deal.contact_id ? contactById.get(deal.contact_id)?.name : undefined}
                           edit={() => setEditor({ kind: "deal", record: deal })} />
                       ))}
                     </div>
                     <Button type="button" variant="ghost" size="sm" className="mt-2 w-full justify-start"
                       aria-label={`Add deal to ${stage.label}`} onClick={() => {
-                        setEditor(accounts.length ? { kind: "deal", initialStage: stage.id } : { kind: "account" });
+                        setEditor(accounts.length || contacts.length ? { kind: "deal", initialStage: stage.id } : { kind: "account" });
                       }}><Plus className="h-4 w-4" /> Add deal</Button>
                   </section>
                 );
@@ -140,8 +147,8 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal }: SalesData
             </tr>
           ))}
         </Directory>
-      ) : <Empty title="No accounts yet">Add an account before creating a deal.</Empty>)}
-      {editor && <RecordEditor editor={editor} accounts={accounts} contacts={contacts} close={() => setEditor(null)} />}
+      ) : <Empty title="No accounts yet">Add an account for a business customer.</Empty>)}
+      {editor && <RecordEditor editor={editor} accounts={accounts} contacts={contacts} enquiry={enquiry} close={() => setEditor(null)} />}
     </>
   );
 }
@@ -165,7 +172,7 @@ function DealCard({ deal, account, contact, edit }: { deal: DemoDeal; account?: 
   return (
     <article className="space-y-2 rounded-md border border-slate-200 bg-white p-3">
       <button type="button" className="block text-left text-sm font-semibold text-primary hover:underline" onClick={edit}>{deal.title}</button>
-      <p className="break-words text-xs text-slate-600">{account}{contact && <><br />{contact}</>}</p>
+      <p className="break-words text-xs text-slate-600">{account}{account && contact && <br />}{contact}</p>
       {deal.amount !== null && <p className="text-sm font-medium tabular-nums">{new Intl.NumberFormat("en-IN", { style: "currency", currency: deal.currency }).format(deal.amount)}</p>}
       {deal.expected_close && <p className="text-xs text-slate-600">Closes {formatDate(deal.expected_close)}</p>}
       <p className="text-xs text-slate-600">{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</p>
@@ -194,10 +201,16 @@ function Field({ label, children }: { label: string; children: ReactElement<{ id
   );
 }
 
-function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; close: () => void; accounts: DemoAccount[]; contacts: DemoContact[] }) {
+function RecordEditor({ editor, accounts, contacts, enquiry, close }: {
+  editor: Editor;
+  accounts: DemoAccount[];
+  contacts: DemoContact[];
+  enquiry?: DemoEnquiry;
+  close: () => void;
+}) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
-  const [account, setAccount] = useState(editor.kind === "deal" ? editor.record?.account_id ?? accounts[0]?.id ?? "" : "");
+  const [account, setAccount] = useState(editor.kind === "deal" ? (editor.record ? editor.record.account_id : accounts[0]?.id) ?? "" : "");
   const [contact, setContact] = useState(editor.kind === "deal" ? editor.record?.contact_id ?? "" : "");
   const title = `${editor.record ? "Edit" : "New"} ${labels[editor.kind]}`;
 
@@ -229,6 +242,7 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
           )}
           <TabsContent value="details" forceMount className="data-[state=inactive]:hidden">
           <form onSubmit={submit} className="grid gap-4">
+          {enquiry && <DemoEnquiryProvenance enquiry={enquiry} />}
           {editor.kind === "account" && (
             <>
               <Field label="Account name"><Input name="name" required maxLength={120} defaultValue={editor.record?.name} /></Field>
@@ -249,14 +263,15 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
           {editor.kind === "deal" && (
             <>
               <Field label="Deal title"><Input name="title" required maxLength={120} defaultValue={editor.record?.title} /></Field>
-              <Field label="Account"><select name="account_id" className={selectStyle} required value={account}
+              <Field label="Account"><select name="account_id" className={selectStyle} value={account}
                 onChange={(event) => { setAccount(event.currentTarget.value); setContact(""); }}>
+                <option value="">No account (individual)</option>
                 {accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></Field>
               <Field label="Contact"><select name="contact_id" className={selectStyle} value={contact}
                 onChange={(event) => setContact(event.currentTarget.value)}>
                 <option value="">No contact</option>
-                {contacts.filter((item) => item.account_id === account).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {contacts.filter((item) => item.account_id === (account || null)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></Field>
               <Field label="Deal owner"><select name="owner_key" className={selectStyle} defaultValue={editor.record?.owner_key ?? ""}>
                 <option value="">Unassigned</option>
@@ -282,7 +297,7 @@ function RecordEditor({ editor, accounts, contacts, close }: { editor: Editor; c
           </form>
           </TabsContent>
           {editor.kind === "deal" && editor.record && (
-            <TabsContent value="activity"><DemoDealTimeline dealId={editor.record.id} /></TabsContent>
+            <TabsContent value="activity"><DemoDealTimeline dealId={editor.record.id} enquiry={enquiry} /></TabsContent>
           )}
         </Tabs>
       </DialogContent>

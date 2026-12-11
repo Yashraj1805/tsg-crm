@@ -155,6 +155,62 @@ test("the Sales dashboard reports only workspace deal values and overdue open ta
   await assert.rejects(readDashboard("anon"), { code: "42501" });
 });
 
+test("qualified demo enquiries convert once with immutable provenance and isolated linked records", async () => {
+  const who = await makeUser(db, { role: "viewer", company: "GT" });
+  const other = await makeUser(db, { role: "group_admin", company: null });
+  const workspace = await openSalesDemo(db, who);
+  const otherWorkspace = await openSalesDemo(db, other);
+  const seed = (user) => as(db, user, (tx) => tx.query("select seed_demo_sales_enquiries()"));
+  const convert = (user, enquiry) => as(db, user, (tx) =>
+    one(tx, "select convert_demo_sales_enquiry($1) id", [enquiry]).then((row) => row.id));
+  await seed(who);
+  await seed(who);
+  await seed(other);
+  const before = await as(db, who, (tx) => all(tx,
+    "select id, example_key, source, enquired_at, recorded_at, contact_id from demo_sales_enquiries order by example_key"));
+  assert.equal(before.length, 2);
+  assert.equal(before[0].source, "Fictional website enquiry");
+  assert.ok(before[0].enquired_at < before[0].recorded_at);
+  assert.equal(before[1].enquired_at, null);
+  assert.deepEqual(await as(db, other, (tx) => all(tx, "select id from demo_sales_enquiries where workspace_id = $1", [workspace])), []);
+  await assert.rejects(convert(other, before[0].id), { code: "42501" });
+  await assert.rejects(convert("anon", before[0].id), { code: "42501" });
+  await assert.rejects(as(db, who, (tx) => tx.query("update demo_sales_enquiries set source = 'Changed'")), { code: "42501" });
+
+  const first = await convert(who, before[0].id);
+  assert.equal(await convert(who, before[0].id), first);
+  const second = await convert(who, before[1].id);
+  assert.notEqual(first, second);
+  await as(db, who, async (tx) => {
+    const deals = await all(tx, `select id, workspace_id, account_id, contact_id, stage from demo_sales_deals
+      where id = any(array[$1::uuid, $2::uuid])`, [first, second]);
+    const business = deals.find((deal) => deal.id === first);
+    const individual = deals.find((deal) => deal.id === second);
+    assert.ok(business.account_id);
+    assert.equal(individual.account_id, null);
+    assert.ok(deals.every((deal) => deal.stage === "qualified" && deal.workspace_id === workspace));
+    assert.equal(business.contact_id, before[0].contact_id);
+    assert.equal(individual.contact_id, before[1].contact_id);
+    assert.equal((await one(tx, "select count(*)::int n from demo_sales_deals")).n, 4);
+
+    const origin = await one(tx, "select source, enquired_at, recorded_at, deal_id, converted_at from demo_sales_enquiries where id = $1", [before[0].id]);
+    assert.equal(origin.source, before[0].source);
+    assert.deepEqual(origin.enquired_at, before[0].enquired_at);
+    assert.deepEqual(origin.recorded_at, before[0].recorded_at);
+    assert.equal(origin.deal_id, first);
+    assert.ok(origin.converted_at);
+
+    const task = await one(tx, `insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+      values ($1, $2, 'task', 'Prepare fictional proposal', '2026-12-11') returning id`, [workspace, first]);
+    await tx.query("update demo_sales_deal_activity set completed_at = now() where id = $1", [task.id]);
+    assert.ok((await one(tx, "select completed_at from demo_sales_deal_activity where deal_id = $1 and id = $2", [first, task.id])).completed_at);
+  });
+  await assert.rejects(as(db, other, (tx) => tx.query(
+    "insert into demo_sales_deals (workspace_id, contact_id, title) values ($1, $2, 'Invalid cross-workspace individual')",
+    [otherWorkspace, before[1].contact_id]
+  )), { code: "23503" });
+});
+
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {
   const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "98100 00001", name: "Asha", source_code: "meta_lead_ads", model_name: "Fortuner" }));
   assert.equal(r.duplicate, false);

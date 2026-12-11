@@ -21,7 +21,7 @@ export type DemoContact = { id: string; name: string; email: string | null; job_
 export type DemoDeal = {
   id: string;
   title: string;
-  account_id: string;
+  account_id: string | null;
   contact_id: string | null;
   stage: SalesStage;
   amount: number | null;
@@ -29,6 +29,19 @@ export type DemoDeal = {
   expected_close: string | null;
   owner_key: DemoSalesOwner | null;
 };
+
+export type DemoEnquiry = {
+  id: string;
+  title: string;
+  contact_id: string;
+  source: string;
+  enquired_at: string | null;
+  recorded_at: string;
+  deal_id: string | null;
+  converted_at: string | null;
+};
+
+export const demoEnquiryColumns = "id,title,contact_id,source,enquired_at,recorded_at,deal_id,converted_at";
 
 export type DemoDealActivity = {
   id: string;

@@ -2,14 +2,15 @@
 
 import { useEffect, useId, useState, useTransition, type FormEvent } from "react";
 import { CheckCircle2, ClipboardList, StickyNote } from "lucide-react";
+import { DemoEnquiryProvenance } from "@/components/crm/demo-enquiry-provenance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { addDemoDealActivity, completeDemoFollowUp, listDemoDealActivity } from "@/lib/actions/demo-sales-actions";
-import type { DemoDealActivity } from "@/lib/demo-sales";
+import type { DemoDealActivity, DemoEnquiry } from "@/lib/demo-sales";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
-export function DemoDealTimeline({ dealId }: { dealId: string }) {
+export function DemoDealTimeline({ dealId, enquiry }: { dealId: string; enquiry?: DemoEnquiry }) {
   const [entries, setEntries] = useState<DemoDealActivity[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -137,6 +138,13 @@ export function DemoDealTimeline({ dealId }: { dealId: string }) {
             );
           })}
         </ol>}
+        {enquiry?.converted_at && !hasMore && (
+          <div className="mt-3 space-y-2 rounded-lg border p-3">
+            <p className="text-sm font-medium">Converted from enquiry</p>
+            <p className="text-xs text-muted-foreground"><time dateTime={enquiry.converted_at}>{formatDateTime(enquiry.converted_at)}</time></p>
+            <DemoEnquiryProvenance enquiry={enquiry} />
+          </div>
+        )}
         {hasMore && <Button type="button" variant="outline" size="sm" disabled={pending} className="mt-3" onClick={loadOlder}>Load older activity</Button>}
       </section>
     </div>
