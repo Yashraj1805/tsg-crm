@@ -8,14 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { removeDemoDealView, saveDemoDealView } from "@/lib/actions/demo-sales-actions";
 import { DEAL_FOLLOW_UPS, SALES_DEMO_PATH, dealViewHref, type DealFilters, type DealLayout, type DemoSavedView } from "@/lib/demo-deal-views";
-import { DEMO_SALES_OWNERS, SALES_STAGES } from "@/lib/demo-sales";
+import { DEMO_SALES_OWNERS, type DemoStageOption } from "@/lib/demo-sales";
 
 const selectClass = "h-10 w-full min-w-0 rounded-lg border border-input bg-white px-2 text-sm";
 
-export function DemoDealFilters({ filters, layout, views }: {
+export function DemoDealFilters({ filters, layout, views, stages }: {
   filters: DealFilters;
   layout: DealLayout;
   views: DemoSavedView[];
+  stages: DemoStageOption[];
 }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
@@ -54,6 +55,7 @@ export function DemoDealFilters({ filters, layout, views }: {
       </nav>
       <form method="get" action={SALES_DEMO_PATH} className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
         {layout === "list" && <input type="hidden" name="layout" value="list" />}
+        {filters.pipeline && <input type="hidden" name="pipeline" value={filters.pipeline} />}
         <label className="grid min-w-0 gap-1 text-sm font-medium">
           Search deals
           <Input name="q" defaultValue={filters.q} placeholder="Deal, account or contact" maxLength={120} />
@@ -62,7 +64,7 @@ export function DemoDealFilters({ filters, layout, views }: {
           Stage
           <select className={selectClass} name="stage" defaultValue={filters.stage ?? ""}>
             <option value="">All stages</option>
-            {SALES_STAGES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            {stages.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
         <label className="grid min-w-0 gap-1 text-sm font-medium">
@@ -82,7 +84,7 @@ export function DemoDealFilters({ filters, layout, views }: {
         </label>
         <div className="flex flex-wrap gap-2">
           <Button type="submit">Apply filters</Button>
-          <Button variant="ghost" asChild><Link href={dealViewHref(layout)}>Reset</Link></Button>
+          <Button variant="ghost" asChild><Link href={dealViewHref(layout, { ...filters, q: "", stage: null, owner: null, followUp: null })}>Reset</Link></Button>
         </div>
       </form>
       <details className="border-t pt-3" open={views.length ? true : undefined}>
@@ -99,7 +101,7 @@ export function DemoDealFilters({ filters, layout, views }: {
           {views.map((view) => (
             <li key={view.id} className="flex max-w-full items-center rounded-lg border bg-background">
               <Link className="min-w-0 break-words px-3 py-2 text-sm font-medium text-primary hover:underline"
-                href={dealViewHref(view.layout, { q: view.q, stage: view.stage, owner: view.owner_filter, followUp: view.follow_up })}>
+                href={dealViewHref(view.layout, { pipeline: view.pipeline_id, q: view.q, stage: view.pipeline_stage_id ?? view.stage, owner: view.owner_filter, followUp: view.follow_up })}>
                 {view.name}
               </Link>
               <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0" disabled={pending}

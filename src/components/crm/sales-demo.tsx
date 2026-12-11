@@ -2,7 +2,7 @@
 
 import { cloneElement, useId, useState, useTransition, type FormEvent, type ReactElement, type ReactNode } from "react";
 import Link from "next/link";
-import { Building2, CheckSquare, Columns3, FlaskConical, Inbox, LayoutDashboard, Plus, Users } from "lucide-react";
+import { Building2, CheckSquare, Columns3, FlaskConical, Inbox, LayoutDashboard, Plus, Settings2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
@@ -14,12 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dealViewHref, type DealFilters, type DealLayout, type DemoDealRow, type DemoSavedView } from "@/lib/demo-deal-views";
 import { openSalesDemo, moveDemoDeal, saveDemoSalesRecord } from "@/lib/actions/demo-sales-actions";
-import { DEMO_SALES_OWNERS, SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal, type DemoEnquiry } from "@/lib/demo-sales";
+import { DEMO_SALES_OWNERS, SALES_CURRENCIES, demoStageOptions, type DemoAccount, type DemoContact, type DemoDeal, type DemoEnquiry, type DemoPipeline, type DemoPipelineStage, type DemoStageOption } from "@/lib/demo-sales";
 import { cn, formatDate } from "@/lib/utils";
 
 type View = "deal" | "contact" | "account";
 type Editor =
-  | { kind: "deal"; record?: DemoDeal; initialStage?: DemoDeal["stage"]; openActivity?: boolean }
+  | { kind: "deal"; record?: DemoDeal; initialStage?: string; openActivity?: boolean }
   | { kind: "contact"; record?: DemoContact }
   | { kind: "account"; record?: DemoAccount };
 type SalesData = {
@@ -33,7 +33,10 @@ type SalesData = {
   filters: DealFilters;
   views: DemoSavedView[];
   counts: { account_id: string; deal_count: number }[];
-  moreStages: DemoDeal["stage"][];
+  moreStages: string[];
+  pipelines: DemoPipeline[];
+  stages: DemoStageOption[];
+  customStages: DemoPipelineStage[];
   nextHref?: string;
   firstHref?: string;
 };
@@ -65,7 +68,7 @@ export function OpenSalesDemo() {
 }
 
 export function SalesDemo({
-  accounts, contacts, deals, activityDeal, enquiries, today, layout, filters, views, counts, moreStages, nextHref, firstHref,
+  accounts, contacts, deals, activityDeal, enquiries, today, layout, filters, views, counts, moreStages, nextHref, firstHref, pipelines, stages, customStages,
 }: SalesData) {
   const [view, setView] = useState<View>("deal");
   const [editor, setEditor] = useState<Editor | null>(activityDeal ? { kind: "deal", record: activityDeal, openActivity: true } : null);
@@ -77,6 +80,7 @@ export function SalesDemo({
   const contactName = (deal: DemoDeal) => deal.contact_id ? contactById.get(deal.contact_id)?.name : undefined;
   const editDeal = (record: DemoDeal) => setEditor({ kind: "deal", record });
 
+  const currentPipelineName = pipelines.find((pipeline) => pipeline.id === filters.pipeline)?.name ?? "Sales";
   const editedDealId = editor?.kind === "deal" ? editor.record?.id : undefined;
   const enquiry = editedDealId ? enquiries.find((item) => item.deal_id === editedDealId) : undefined;
 
@@ -114,7 +118,23 @@ export function SalesDemo({
       </nav>
       {view === "deal" && (
         <>
-          <DemoDealFilters key={dealViewHref(layout, filters)} filters={filters} layout={layout} views={views} />
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border bg-white p-3 sm:p-4">
+            <form method="get" action="/crm/sales-demo" className="flex flex-wrap items-end gap-2">
+              {layout === "list" && <input type="hidden" name="layout" value="list" />}
+              {filters.q && <input type="hidden" name="q" value={filters.q} />}
+              {filters.owner && <input type="hidden" name="owner" value={filters.owner} />}
+              {filters.followUp && <input type="hidden" name="followUp" value={filters.followUp} />}
+              <label className="grid min-w-0 gap-1 text-sm font-medium">Deal pipeline
+                <select name="pipeline" key={filters.pipeline ?? "sales"} defaultValue={filters.pipeline ?? ""} className={selectStyle}>
+                  <option value="">Sales</option>
+                  {pipelines.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}
+                </select>
+              </label>
+              <Button type="submit" variant="outline">Open pipeline</Button>
+            </form>
+            <Button asChild variant="ghost"><Link href="/crm/sales-demo/pipelines"><Settings2 aria-hidden /> Manage pipelines</Link></Button>
+          </div>
+          <DemoDealFilters key={dealViewHref(layout, filters)} filters={filters} layout={layout} views={views} stages={stages} />
           {layout === "list" ? (
             <section aria-labelledby="sales-list-title">
               <h2 id="sales-list-title" className="mb-3 text-lg font-semibold">Deals List</h2>
@@ -128,7 +148,7 @@ export function SalesDemo({
                           <p className="mt-1 break-words text-xs text-muted-foreground">{[accountName(deal), contactName(deal)].filter(Boolean).join(" · ")}</p>
                         )}
                       </div>
-                      <div><span className="block text-xs text-muted-foreground">Stage</span>{SALES_STAGES.find((stage) => stage.id === deal.stage)?.label}</div>
+                      <div><span className="block text-xs text-muted-foreground">Stage</span>{stages.find((stage) => stage.id === (deal.pipeline_stage_id ?? deal.stage))?.label}</div>
                       <div><span className="block text-xs text-muted-foreground">Owner</span>{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</div>
                       <div className="col-span-2 grid grid-cols-2 gap-2 lg:col-span-1 lg:grid-cols-1">
                         <div><span className="block text-xs text-muted-foreground">Next follow-up</span><DealFollowUp due={deal.next_follow_up} today={today} /></div>
@@ -145,10 +165,13 @@ export function SalesDemo({
             </section>
           ) : (
             <section aria-labelledby="sales-pipeline-title">
-              <h2 id="sales-pipeline-title" className="mb-3 text-lg font-semibold">Sales pipeline</h2>
+              <h2 id="sales-pipeline-title" className="mb-3 text-lg font-semibold">{filters.pipeline ? currentPipelineName : "Sales pipeline"}</h2>
+              {stages.length === 0 && <Empty title="No stages in this pipeline">
+                <Link href="/crm/sales-demo/pipelines" className="text-primary hover:underline">Add a stage</Link>
+              </Empty>}
               <div className="grid gap-3 sm:flex sm:snap-x sm:items-start sm:overflow-x-auto sm:pb-4" tabIndex={0} aria-label="Sales pipeline stages" role="region">
-                {SALES_STAGES.filter((stage) => !filters.stage || filters.stage === stage.id).map((stage) => {
-                  const cards = deals.filter((deal) => deal.stage === stage.id);
+                {stages.filter((stage) => !filters.stage || filters.stage === stage.id).map((stage) => {
+                  const cards = deals.filter((deal) => (deal.pipeline_stage_id ?? deal.stage) === stage.id);
                   const hasMore = moreStages.includes(stage.id);
                   return (
                     <section key={stage.id} aria-label={stage.label} className="min-w-0 rounded-xl border bg-muted/50 p-3 sm:w-60 sm:shrink-0 sm:snap-start">
@@ -161,7 +184,8 @@ export function SalesDemo({
                         {cards.length === 0 && <p className="text-sm text-muted-foreground">No matching deals.</p>}
                         {cards.map((deal) => (
                           <DealCard key={deal.id} deal={deal} account={accountName(deal)}
-                            contact={contactName(deal)} today={today} edit={() => editDeal(deal)} />
+                            contact={contactName(deal)} today={today} edit={() => editDeal(deal)} stages={stages}
+                            editLost={(initialStage) => setEditor({ kind: "deal", record: deal, initialStage })} />
                         ))}
                       </div>
                       {hasMore && <Link href={dealViewHref("list", { ...filters, stage: stage.id })} className="mt-3 block text-sm font-medium text-primary hover:underline">Open stage in Deals List</Link>}
@@ -204,7 +228,7 @@ export function SalesDemo({
           ))}
         </Directory>
       ) : <Empty title="No accounts yet">Add an account for a business customer.</Empty>)}
-      {editor && <RecordEditor editor={editor} accounts={accounts} contacts={contacts} enquiry={enquiry} close={() => setEditor(null)} />}
+      {editor && <RecordEditor editor={editor} accounts={accounts} contacts={contacts} enquiry={enquiry} pipelines={pipelines} customStages={customStages} initialPipeline={filters.pipeline} close={() => setEditor(null)} />}
     </>
   );
 }
@@ -231,7 +255,10 @@ function DealFollowUp({ due, today }: { due: string | null; today: string }) {
   return <time dateTime={due} className={cn(due < today && "font-medium text-rose-700")}>{formatDate(due)}{due < today ? " (overdue)" : ""}</time>;
 }
 
-function DealCard({ deal, account, contact, today, edit }: { deal: DemoDealRow; account?: string; contact?: string; today: string; edit: () => void }) {
+function DealCard({ deal, account, contact, today, edit, editLost, stages }: {
+  deal: DemoDealRow; account?: string; contact?: string; today: string; edit: () => void;
+  editLost: (stageId: string) => void; stages: DemoStageOption[];
+}) {
   const [pending, start] = useTransition();
 
   return (
@@ -243,15 +270,20 @@ function DealCard({ deal, account, contact, today, edit }: { deal: DemoDealRow; 
       <p className="text-xs text-slate-600">{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</p>
       <p className="text-xs"><DealFollowUp due={deal.next_follow_up} today={today} /></p>
       <select className={cn(selectStyle, "h-8 px-2 text-xs")} aria-label={`Stage for ${deal.title}`}
-        value={deal.stage} disabled={pending} onChange={(event) => {
-          const nextStage = event.currentTarget.value;
+        value={deal.pipeline_stage_id ?? deal.stage} disabled={pending} onChange={(event) => {
+          const target = stages.find((stage) => stage.id === event.currentTarget.value);
+          if (!target) return;
+          if (target.outcome === "lost") {
+            editLost(target.id);
+            return;
+          }
           start(async () => {
-            const result = await moveDemoDeal(deal.id, nextStage);
+            const result = await moveDemoDeal(deal.id, { stage: target.outcome, pipeline_stage_id: deal.pipeline_id ? target.id : null });
             if (!result.ok) toast.error(result.error);
             else toast.success("Deal moved");
           });
         }}>
-        {SALES_STAGES.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
+        {stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
       </select>
     </article>
   );
@@ -267,17 +299,29 @@ function Field({ label, children }: { label: string; children: ReactElement<{ id
   );
 }
 
-function RecordEditor({ editor, accounts, contacts, enquiry, close }: {
+function RecordEditor({ editor, accounts, contacts, enquiry, pipelines, customStages, initialPipeline, close }: {
   editor: Editor;
   accounts: DemoAccount[];
   contacts: DemoContact[];
   enquiry?: DemoEnquiry;
+  pipelines: DemoPipeline[];
+  customStages: DemoPipelineStage[];
+  initialPipeline: string | null;
   close: () => void;
 }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [account, setAccount] = useState(editor.kind === "deal" ? (editor.record ? editor.record.account_id : accounts[0]?.id) ?? "" : "");
   const [contact, setContact] = useState(editor.kind === "deal" ? editor.record?.contact_id ?? "" : "");
+  const deal = editor.kind === "deal" ? editor.record : undefined;
+  const [pipeline, setPipeline] = useState(deal ? deal.pipeline_id : initialPipeline);
+  const stageOptions = demoStageOptions(pipeline, customStages);
+  const [selectedStage, setSelectedStage] = useState(
+    (editor.kind === "deal" ? editor.initialStage : undefined) ?? deal?.pipeline_stage_id ?? deal?.stage ?? stageOptions[0]?.id ?? "",
+  );
+  const stageOption = stageOptions.find((stage) => stage.id === selectedStage);
+  const needReason = stageOption?.outcome === "lost"
+    && (!deal || deal.stage !== "lost" || (deal.pipeline_stage_id ?? deal.stage) !== selectedStage || Boolean(deal.lost_reason));
   const title = `${editor.record ? "Edit" : "New"} ${labels[editor.kind]}`;
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -285,7 +329,11 @@ function RecordEditor({ editor, accounts, contacts, enquiry, close }: {
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     setError("");
     start(async () => {
-      const result = await saveDemoSalesRecord({ ...fields, kind: editor.kind, id: editor.record?.id });
+      const dealFields = editor.kind === "deal" ? {
+        stage: stageOption?.outcome, pipeline_id: pipeline ?? "",
+        pipeline_stage_id: pipeline ? selectedStage : "",
+      } : {};
+      const result = await saveDemoSalesRecord({ ...fields, ...dealFields, kind: editor.kind, id: editor.record?.id });
       if (!result.ok) {
         setError(result.error);
         return;
@@ -350,9 +398,23 @@ function RecordEditor({ editor, accounts, contacts, enquiry, close }: {
                 </select></Field>
               </div>
               <Field label="Expected close date"><Input name="expected_close" type="date" defaultValue={editor.record?.expected_close ?? ""} /></Field>
-              <Field label="Stage"><select name="stage" className={selectStyle} defaultValue={editor.record?.stage ?? editor.initialStage ?? "new"}>
-                {SALES_STAGES.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
+              <Field label="Deal pipeline"><select className={selectStyle} value={pipeline ?? ""} onChange={(event) => {
+                const next = event.currentTarget.value || null;
+                setPipeline(next);
+                setSelectedStage(demoStageOptions(next, customStages)[0]?.id ?? "");
+              }}>
+                <option value="">Sales</option>
+                {pipelines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select></Field>
+              <Field label="Stage"><select className={selectStyle} required value={selectedStage}
+                onChange={(event) => setSelectedStage(event.currentTarget.value)}>
+                {!stageOptions.length && <option value="">Add a stage first</option>}
+                {stageOptions.map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
+              </select></Field>
+              {stageOption?.outcome === "lost" && (
+                <Field label="Lost reason"><Input name="lost_reason" maxLength={300} required={needReason}
+                  defaultValue={deal?.lost_reason ?? ""} placeholder="Why was the deal lost?" /></Field>
+              )}
             </>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
