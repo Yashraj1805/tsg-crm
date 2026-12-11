@@ -7,10 +7,12 @@ import { toast } from "sonner";
 import { Empty, PageHeader } from "@/components/crm/chips";
 import { Button } from "@/components/ui/button";
 import { DemoEnquiryProvenance } from "@/components/crm/demo-enquiry-provenance";
+import { DemoDealFilters } from "@/components/crm/demo-deal-filters";
 import { DemoDealTimeline } from "@/components/crm/demo-deal-timeline";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { dealViewHref, type DealFilters, type DealLayout, type DemoDealRow, type DemoSavedView } from "@/lib/demo-deal-views";
 import { openSalesDemo, moveDemoDeal, saveDemoSalesRecord } from "@/lib/actions/demo-sales-actions";
 import { DEMO_SALES_OWNERS, SALES_CURRENCIES, SALES_STAGES, type DemoAccount, type DemoContact, type DemoDeal, type DemoEnquiry } from "@/lib/demo-sales";
 import { cn, formatDate } from "@/lib/utils";
@@ -20,7 +22,21 @@ type Editor =
   | { kind: "deal"; record?: DemoDeal; initialStage?: DemoDeal["stage"]; openActivity?: boolean }
   | { kind: "contact"; record?: DemoContact }
   | { kind: "account"; record?: DemoAccount };
-type SalesData = { accounts: DemoAccount[]; contacts: DemoContact[]; deals: DemoDeal[]; activityDeal?: DemoDeal; enquiries: DemoEnquiry[] };
+type SalesData = {
+  accounts: DemoAccount[];
+  contacts: DemoContact[];
+  deals: DemoDealRow[];
+  activityDeal?: DemoDeal;
+  enquiries: DemoEnquiry[];
+  today: string;
+  layout: DealLayout;
+  filters: DealFilters;
+  views: DemoSavedView[];
+  counts: { account_id: string; deal_count: number }[];
+  moreStages: DemoDeal["stage"][];
+  nextHref?: string;
+  firstHref?: string;
+};
 
 const labels = { deal: "deal", contact: "contact", account: "account" } as const;
 const tabs = [
@@ -48,11 +64,18 @@ export function OpenSalesDemo() {
   );
 }
 
-export function SalesDemo({ accounts, contacts, deals, activityDeal, enquiries }: SalesData) {
+export function SalesDemo({
+  accounts, contacts, deals, activityDeal, enquiries, today, layout, filters, views, counts, moreStages, nextHref, firstHref,
+}: SalesData) {
   const [view, setView] = useState<View>("deal");
   const [editor, setEditor] = useState<Editor | null>(activityDeal ? { kind: "deal", record: activityDeal, openActivity: true } : null);
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const contactById = new Map(contacts.map((contact) => [contact.id, contact]));
+
+  const dealCounts = new Map(counts.map(({ account_id, deal_count }) => [account_id, deal_count]));
+  const accountName = (deal: DemoDeal) => deal.account_id ? accountById.get(deal.account_id)?.name : undefined;
+  const contactName = (deal: DemoDeal) => deal.contact_id ? contactById.get(deal.contact_id)?.name : undefined;
+  const editDeal = (record: DemoDeal) => setEditor({ kind: "deal", record });
 
   const editedDealId = editor?.kind === "deal" ? editor.record?.id : undefined;
   const enquiry = editedDealId ? enquiries.find((item) => item.deal_id === editedDealId) : undefined;
@@ -90,36 +113,69 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal, enquiries }
         </Link>
       </nav>
       {view === "deal" && (
-        <section aria-labelledby="sales-pipeline-title">
-          <h2 id="sales-pipeline-title" className="mb-3 text-lg font-semibold">Sales pipeline</h2>
-          <div className="overflow-x-auto pb-4" tabIndex={0} aria-label="Sales pipeline stages" role="region">
-            <div className="grid min-w-[900px] grid-cols-5 items-start gap-3">
-              {SALES_STAGES.map((stage) => {
-                const cards = deals.filter((deal) => deal.stage === stage.id);
-                return (
-                  <section key={stage.id} aria-label={stage.label} className="min-h-40 rounded-xl border bg-muted/50 p-3">
-                    <div className="mb-3 flex items-center gap-2">
-                      <span className={cn("h-2 w-2 rounded-full", stage.dot)} aria-hidden />
-                      <h3 className="text-sm font-semibold">{stage.label}</h3>
-                      <span className="ml-auto text-xs tabular-nums text-slate-600">{cards.length}</span>
-                    </div>
-                    <div className="space-y-2">
-                      {cards.map((deal) => (
-                        <DealCard key={deal.id} deal={deal} account={deal.account_id ? accountById.get(deal.account_id)?.name : undefined}
-                          contact={deal.contact_id ? contactById.get(deal.contact_id)?.name : undefined}
-                          edit={() => setEditor({ kind: "deal", record: deal })} />
-                      ))}
-                    </div>
-                    <Button type="button" variant="ghost" size="sm" className="mt-2 w-full justify-start"
-                      aria-label={`Add deal to ${stage.label}`} onClick={() => {
-                        setEditor(accounts.length || contacts.length ? { kind: "deal", initialStage: stage.id } : { kind: "account" });
-                      }}><Plus className="h-4 w-4" /> Add deal</Button>
-                  </section>
-                );
-              })}
-            </div>
-          </div>
-        </section>
+        <>
+          <DemoDealFilters key={dealViewHref(layout, filters)} filters={filters} layout={layout} views={views} />
+          {layout === "list" ? (
+            <section aria-labelledby="sales-list-title">
+              <h2 id="sales-list-title" className="mb-3 text-lg font-semibold">Deals List</h2>
+              {deals.length ? (
+                <ul className="divide-y overflow-hidden rounded-xl border bg-white">
+                  {deals.map((deal) => (
+                    <li key={deal.id} className="grid grid-cols-2 items-start gap-x-4 gap-y-2 p-4 text-sm lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                      <div className="col-span-2 min-w-0 lg:col-span-1">
+                        <button type="button" onClick={() => editDeal(deal)} className="break-words text-left font-semibold text-primary hover:underline">{deal.title}</button>
+                        {(accountName(deal) || contactName(deal)) && (
+                          <p className="mt-1 break-words text-xs text-muted-foreground">{[accountName(deal), contactName(deal)].filter(Boolean).join(" · ")}</p>
+                        )}
+                      </div>
+                      <div><span className="block text-xs text-muted-foreground">Stage</span>{SALES_STAGES.find((stage) => stage.id === deal.stage)?.label}</div>
+                      <div><span className="block text-xs text-muted-foreground">Owner</span>{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</div>
+                      <div className="col-span-2 grid grid-cols-2 gap-2 lg:col-span-1 lg:grid-cols-1">
+                        <div><span className="block text-xs text-muted-foreground">Next follow-up</span><DealFollowUp due={deal.next_follow_up} today={today} /></div>
+                        {deal.amount !== null && <div className="break-words font-medium tabular-nums">{formatDealAmount(deal)}</div>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : <Empty title="No deals match these filters">Change a filter or reset the view.</Empty>}
+              {(firstHref || nextHref) && <nav aria-label="Deals List pages" className="mt-3 flex flex-wrap gap-2">
+                {firstHref && <Button asChild variant="outline" size="sm"><a href={firstHref}>First page</a></Button>}
+                {nextHref && <Button asChild variant="outline" size="sm"><a href={nextHref}>Next page</a></Button>}
+              </nav>}
+            </section>
+          ) : (
+            <section aria-labelledby="sales-pipeline-title">
+              <h2 id="sales-pipeline-title" className="mb-3 text-lg font-semibold">Sales pipeline</h2>
+              <div className="grid gap-3 sm:flex sm:snap-x sm:items-start sm:overflow-x-auto sm:pb-4" tabIndex={0} aria-label="Sales pipeline stages" role="region">
+                {SALES_STAGES.filter((stage) => !filters.stage || filters.stage === stage.id).map((stage) => {
+                  const cards = deals.filter((deal) => deal.stage === stage.id);
+                  const hasMore = moreStages.includes(stage.id);
+                  return (
+                    <section key={stage.id} aria-label={stage.label} className="min-w-0 rounded-xl border bg-muted/50 p-3 sm:w-60 sm:shrink-0 sm:snap-start">
+                      <div className="mb-3 flex items-center gap-2">
+                        <span className={cn("h-2 w-2 rounded-full", stage.dot)} aria-hidden />
+                        <h3 className="text-sm font-semibold">{stage.label}</h3>
+                        <span className="ml-auto text-xs tabular-nums text-slate-600">{cards.length}{hasMore ? "+" : ""}</span>
+                      </div>
+                      <div className="space-y-2">
+                        {cards.length === 0 && <p className="text-sm text-muted-foreground">No matching deals.</p>}
+                        {cards.map((deal) => (
+                          <DealCard key={deal.id} deal={deal} account={accountName(deal)}
+                            contact={contactName(deal)} today={today} edit={() => editDeal(deal)} />
+                        ))}
+                      </div>
+                      {hasMore && <Link href={dealViewHref("list", { ...filters, stage: stage.id })} className="mt-3 block text-sm font-medium text-primary hover:underline">Open stage in Deals List</Link>}
+                      <Button type="button" variant="ghost" size="sm" className="mt-2 w-full justify-start"
+                        aria-label={`Add deal to ${stage.label}`} onClick={() => {
+                          setEditor(accounts.length || contacts.length ? { kind: "deal", initialStage: stage.id } : { kind: "account" });
+                        }}><Plus className="h-4 w-4" /> Add deal</Button>
+                    </section>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </>
       )}
       {view === "contact" && (contacts.length ? (
         <Directory headers={["Name", "Account", "Email"]}>
@@ -143,7 +199,7 @@ export function SalesDemo({ accounts, contacts, deals, activityDeal, enquiries }
                 onClick={() => setEditor({ kind: "account", record: account })}>{account.name}</button></td>
               <td className="px-4 py-3">{account.industry || "—"}</td>
               <td className="px-4 py-3 tabular-nums">{contacts.filter((contact) => contact.account_id === account.id).length}</td>
-              <td className="px-4 py-3 tabular-nums">{deals.filter((deal) => deal.account_id === account.id).length}</td>
+              <td className="px-4 py-3 tabular-nums">{dealCounts.get(account.id) ?? 0}</td>
             </tr>
           ))}
         </Directory>
@@ -166,16 +222,26 @@ function Directory({ headers, children }: { headers: string[]; children: ReactNo
   );
 }
 
-function DealCard({ deal, account, contact, edit }: { deal: DemoDeal; account?: string; contact?: string; edit: () => void }) {
+function formatDealAmount(deal: DemoDeal) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: deal.currency }).format(deal.amount ?? 0);
+}
+
+function DealFollowUp({ due, today }: { due: string | null; today: string }) {
+  if (!due) return <span className="text-muted-foreground">No open follow-up</span>;
+  return <time dateTime={due} className={cn(due < today && "font-medium text-rose-700")}>{formatDate(due)}{due < today ? " (overdue)" : ""}</time>;
+}
+
+function DealCard({ deal, account, contact, today, edit }: { deal: DemoDealRow; account?: string; contact?: string; today: string; edit: () => void }) {
   const [pending, start] = useTransition();
 
   return (
     <article className="space-y-2 rounded-md border border-slate-200 bg-white p-3">
       <button type="button" className="block text-left text-sm font-semibold text-primary hover:underline" onClick={edit}>{deal.title}</button>
       <p className="break-words text-xs text-slate-600">{account}{account && contact && <br />}{contact}</p>
-      {deal.amount !== null && <p className="text-sm font-medium tabular-nums">{new Intl.NumberFormat("en-IN", { style: "currency", currency: deal.currency }).format(deal.amount)}</p>}
+      {deal.amount !== null && <p className="text-sm font-medium tabular-nums">{formatDealAmount(deal)}</p>}
       {deal.expected_close && <p className="text-xs text-slate-600">Closes {formatDate(deal.expected_close)}</p>}
       <p className="text-xs text-slate-600">{deal.owner_key ? DEMO_SALES_OWNERS[deal.owner_key] : "Unassigned"}</p>
+      <p className="text-xs"><DealFollowUp due={deal.next_follow_up} today={today} /></p>
       <select className={cn(selectStyle, "h-8 px-2 text-xs")} aria-label={`Stage for ${deal.title}`}
         value={deal.stage} disabled={pending} onChange={(event) => {
           const nextStage = event.currentTarget.value;
