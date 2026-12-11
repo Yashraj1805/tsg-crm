@@ -20,7 +20,7 @@ const recordSchema = z.discriminatedUnion("kind", [
     email: z.union([z.string().trim().max(254).email(), z.literal("")]).transform((value) => value || null),
   }),
   z.object({
-    kind: z.literal("deal"), id, title: name, account_id: uuid, contact_id: optionalId,
+    kind: z.literal("deal"), id, title: name, account_id: optionalId, contact_id: optionalId,
     stage, currency: z.enum(SALES_CURRENCIES),
     owner_key: z.string().refine((value) => value === "" || Object.hasOwn(DEMO_SALES_OWNERS, value), "Select a demo owner.")
       .transform((value) => value || null).optional(),
@@ -31,6 +31,7 @@ const recordSchema = z.discriminatedUnion("kind", [
 ]);
 
 const path = "/crm/sales-demo";
+const enquiriesPath = "/crm/sales-demo/enquiries";
 const tasksPath = "/crm/sales-demo/tasks";
 const dashboardPath = "/crm/sales-demo/dashboard";
 const tables = { account: "demo_sales_accounts", contact: "demo_sales_contacts", deal: "demo_sales_deals" } as const;
@@ -62,11 +63,38 @@ export async function openSalesDemo(): Promise<ActionResult> {
   return { ok: true };
 }
 
+export async function loadDemoSalesEnquiries(): Promise<ActionResult> {
+  await requireUser();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("seed_demo_sales_enquiries");
+  if (error) return { ok: false, error: "Could not load the sample enquiries. Open your workspace and try again." };
+  revalidatePath(enquiriesPath);
+  revalidatePath(path);
+  return { ok: true };
+}
+
+export async function convertDemoSalesEnquiry(enquiryId: string): Promise<ActionResult<{ dealId: string }>> {
+  await requireUser();
+  if (!uuid.safeParse(enquiryId).success) return { ok: false, error: "Choose a valid enquiry." };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("convert_demo_sales_enquiry", { p_enquiry: enquiryId });
+  if (error || typeof data !== "string") return { ok: false, error: "Could not convert this enquiry. Try again." };
+
+  revalidatePath(enquiriesPath);
+  revalidatePath(path);
+  revalidatePath(dashboardPath);
+  return { ok: true, data: { dealId: data } };
+}
+
 export async function saveDemoSalesRecord(input: unknown): Promise<ActionResult> {
   const { supabase, workspace } = await currentWorkspace();
   if (!workspace) return { ok: false, error: "Open your demo workspace first." };
   const parsed = recordSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the fields and try again." };
+  if (parsed.data.kind === "deal" && !parsed.data.account_id && !parsed.data.contact_id) {
+    return { ok: false, error: "Choose an account or an individual contact." };
+  }
   const { kind, id: recordId, ...fields } = parsed.data;
   const table = supabase.from(tables[kind]);
   const query = recordId
