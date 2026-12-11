@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { readDealFilters, SALES_DEMO_PATH } from "@/lib/demo-deal-views";
 import { requireUser } from "@/lib/auth";
 import { DEMO_SALES_OWNERS, SALES_CURRENCIES, type DemoDealActivity } from "@/lib/demo-sales";
 import { createClient } from "@/lib/supabase/server";
@@ -30,7 +31,7 @@ const recordSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-const path = "/crm/sales-demo";
+const path = SALES_DEMO_PATH;
 const enquiriesPath = "/crm/sales-demo/enquiries";
 const tasksPath = "/crm/sales-demo/tasks";
 const dashboardPath = "/crm/sales-demo/dashboard";
@@ -60,6 +61,38 @@ export async function openSalesDemo(): Promise<ActionResult> {
   if (error) return { ok: false, error: "Could not open the demo workspace. Try again." };
   revalidatePath(path);
   revalidatePath(dashboardPath);
+  return { ok: true };
+}
+
+export async function saveDemoDealView(input: unknown): Promise<ActionResult> {
+  const { supabase, workspace } = await currentWorkspace();
+  if (!workspace) return { ok: false, error: "Open your demo workspace first." };
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(60),
+    layout: z.enum(["board", "list"]),
+    filters: z.record(z.unknown()),
+  }).safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Enter a view name with up to 60 characters." };
+
+  const { name, layout } = parsed.data;
+  const filters = readDealFilters(parsed.data.filters);
+  const { error } = await supabase.from("demo_sales_saved_views").insert({
+    workspace_id: workspace, name, layout, q: filters.q, stage: filters.stage,
+    owner_filter: filters.owner, follow_up: filters.followUp,
+  });
+  if (error?.code === "23505") return { ok: false, error: "A saved view already uses that name." };
+  if (error) return { ok: false, error: "Could not save this view. Try again." };
+  revalidatePath(SALES_DEMO_PATH);
+  return { ok: true };
+}
+
+export async function removeDemoDealView(viewId: string): Promise<ActionResult> {
+  const { supabase, workspace } = await currentWorkspace();
+  if (!workspace || !uuid.safeParse(viewId).success) return { ok: false, error: "Choose a saved view." };
+  const { data, error } = await supabase.from("demo_sales_saved_views").delete()
+    .eq("workspace_id", workspace).eq("id", viewId).select("id").maybeSingle();
+  if (error || !data) return { ok: false, error: "Could not remove this view." };
+  revalidatePath(SALES_DEMO_PATH);
   return { ok: true };
 }
 

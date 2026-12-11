@@ -211,6 +211,57 @@ test("qualified demo enquiries convert once with immutable provenance and isolat
   )), { code: "23503" });
 });
 
+test("private deal views share filters and use bounded keyset pages", async () => {
+  const who = await makeUser(db, { role: "viewer", company: "GT" });
+  const other = await makeUser(db, { role: "group_admin", company: null });
+  const workspace = await openSalesDemo(db, who);
+  const otherWorkspace = await openSalesDemo(db, other);
+  const save = (user, scope, name) => as(db, user, (tx) => one(tx, `insert into demo_sales_saved_views
+    (workspace_id, name, layout, stage, owner_filter, follow_up)
+    values ($1, $2, 'list', 'qualified', 'sam', 'overdue') returning id`, [scope, name]));
+  const view = await save(who, workspace, "Needs action");
+  await assert.rejects(save(who, workspace, " needs action "), { code: "23505" });
+  await assert.rejects(save(other, workspace, "Cross-workspace"), { code: "42501" });
+  await save(other, otherWorkspace, "Needs action");
+
+  const targets = await as(db, who, async (tx) => {
+    const account = await one(tx, "select id from demo_sales_accounts where workspace_id = $1", [workspace]);
+    const first = await one(tx, `insert into demo_sales_deals (workspace_id, account_id, title, stage, owner_key)
+      values ($1, $2, 'Shared title', 'qualified', 'sam') returning id`, [workspace, account.id]);
+    const second = await one(tx, `insert into demo_sales_deals (workspace_id, account_id, title, stage, owner_key)
+      values ($1, $2, 'Shared title', 'qualified', 'sam') returning id`, [workspace, account.id]);
+    const ids = [first.id, second.id].sort();
+    for (const id of ids) {
+      await tx.query(`insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
+        values ($1, $2, 'task', 'Overdue example', '2026-12-09'), ($1, $2, 'task', 'Upcoming example', '2026-12-12')`, [workspace, id]);
+    }
+    return { account, ids };
+  });
+
+  const read = (actor, { cursor = null, search = "northstar", followUp = "overdue", limit = 1 } = {}) =>
+    as(db, actor, (tx) => all(tx, `select id, next_follow_up::text from
+      demo_sales_deal_page($1, '2026-12-11', $2, 'qualified', 'sam', $3, $4, $5)`,
+      [workspace, search, followUp, cursor, limit]));
+  assert.deepEqual(await read(who), [{ id: targets.ids[0], next_follow_up: "2026-12-09" }]);
+  assert.deepEqual(await read(who, { cursor: targets.ids[0] }), [{ id: targets.ids[1], next_follow_up: "2026-12-09" }]);
+  assert.deepEqual(await read(other), []);
+  assert.deepEqual(await read(who, { search: "%" }), []);
+  assert.deepEqual(await read(who, { followUp: "scheduled" }), []);
+
+  await as(db, who, (tx) => tx.query(`update demo_sales_deal_activity set completed_at = now()
+    where deal_id = $1 and due_on = '2026-12-09'`, [targets.ids[0]]));
+  assert.deepEqual(await read(who, { followUp: "scheduled" }), [{ id: targets.ids[0], next_follow_up: "2026-12-12" }]);
+  const count = await as(db, who, (tx) => one(tx, `select deal_count::int from demo_sales_account_deal_counts($1)
+    where account_id = $2`, [workspace, targets.account.id]));
+  assert.equal(count.deal_count, 4);
+  await as(db, who, (tx) => tx.query(`insert into demo_sales_deals (workspace_id, account_id, title, stage, owner_key)
+    select $1, $2, 'Bounded row ' || i, 'qualified', 'sam' from generate_series(1, 32) i`, [workspace, targets.account.id]));
+  assert.equal((await read(who, { followUp: null, limit: 1000 })).length, 26);
+
+  assert.deepEqual(await as(db, other, (tx) => all(tx, "delete from demo_sales_saved_views where id = $1 returning id", [view.id])), []);
+  assert.deepEqual(await as(db, who, (tx) => all(tx, "delete from demo_sales_saved_views where id = $1 returning id", [view.id])), [view]);
+});
+
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {
   const r = await as(db, "service", lead({ company_code: "GT", pipeline_kind: "new_car", phone: "98100 00001", name: "Asha", source_code: "meta_lead_ads", model_name: "Fortuner" }));
   assert.equal(r.duplicate, false);
