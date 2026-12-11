@@ -123,10 +123,10 @@ test("the Sales dashboard reports only workspace deal values and overdue open ta
     const account = await one(tx, "select id from demo_sales_accounts where workspace_id = $1", [workspace]);
     const deal = await one(tx, `insert into demo_sales_deals (workspace_id, account_id, title, stage, amount, currency)
       values ($1, $2, 'Qualified example in dollars', 'qualified', 800.25, 'USD') returning id`, [workspace, account.id]);
-    await tx.query(`insert into demo_sales_deals (workspace_id, account_id, title, stage, amount, currency)
-      values ($1, $2, 'Won example', 'won', 12000, 'INR'),
-        ($1, $2, 'Lost without value', 'lost', null, 'INR'),
-        ($1, $2, 'Another qualified example', 'qualified', 500, 'INR')`, [workspace, account.id]);
+    await tx.query(`insert into demo_sales_deals (workspace_id, account_id, title, stage, amount, currency, lost_reason)
+      values ($1, $2, 'Won example', 'won', 12000, 'INR', null),
+        ($1, $2, 'Lost without value', 'lost', null, 'INR', 'Budget changed'),
+        ($1, $2, 'Another qualified example', 'qualified', 500, 'INR', null)`, [workspace, account.id]);
     await tx.query(`insert into demo_sales_deal_activity (workspace_id, deal_id, kind, body, due_on)
       values ($1, $2, 'note', 'Not a follow-up', null),
         ($1, $2, 'task', 'Due today', '2026-12-05'),
@@ -260,6 +260,54 @@ test("private deal views share filters and use bounded keyset pages", async () =
 
   assert.deepEqual(await as(db, other, (tx) => all(tx, "delete from demo_sales_saved_views where id = $1 returning id", [view.id])), []);
   assert.deepEqual(await as(db, who, (tx) => all(tx, "delete from demo_sales_saved_views where id = $1 returning id", [view.id])), [view]);
+});
+
+test("custom demo pipelines isolate stages and require a reason for every new Lost deal", async () => {
+  const who = await makeUser(db, { role: "viewer", company: "GT" });
+  const other = await makeUser(db, { role: "group_admin", company: null });
+  const workspace = await openSalesDemo(db, who);
+  const otherWorkspace = await openSalesDemo(db, other);
+
+  const { pipeline, open, lost, account } = await as(db, who, async (tx) => {
+    const pipeline = await one(tx, "insert into demo_sales_pipelines (workspace_id,name) values ($1,'Partner Sales') returning id", [workspace]);
+    const open = await one(tx, `insert into demo_sales_pipeline_stages (workspace_id,pipeline_id,name,outcome,position)
+      values ($1,$2,'Discovery','new',1) returning id`, [workspace, pipeline.id]);
+    const lost = await one(tx, `insert into demo_sales_pipeline_stages (workspace_id,pipeline_id,name,outcome,position)
+      values ($1,$2,'Declined','lost',2) returning id`, [workspace, pipeline.id]);
+    const account = await one(tx, "select id from demo_sales_accounts where workspace_id = $1", [workspace]);
+    return { pipeline, open, lost, account };
+  });
+  assert.deepEqual(await as(db, other, (tx) => all(tx, "select id from demo_sales_pipelines where id = $1", [pipeline.id])), []);
+  await assert.rejects(as(db, other, (tx) => tx.query(
+    "insert into demo_sales_pipeline_stages (workspace_id,pipeline_id,name,outcome) values ($1,$2,'Invalid','new')",
+    [otherWorkspace, pipeline.id])), { code: "23503" });
+
+  const deal = await as(db, who, (tx) => one(tx, `insert into demo_sales_deals
+    (workspace_id,account_id,title,stage,pipeline_id,pipeline_stage_id) values ($1,$2,'Demo partnership','new',$3,$4) returning id`,
+    [workspace, account.id, pipeline.id, open.id]));
+  const rejectLost = { code: "23514", constraint: "demo_sales_deal_lost_reason_required" };
+  await assert.rejects(as(db, who, (tx) => tx.query(
+    "update demo_sales_deals set stage='lost', pipeline_stage_id=$2, lost_reason=$3 where id=$1",
+    [deal.id, lost.id, " \t\n "])), rejectLost);
+  await assert.rejects(as(db, who, (tx) => tx.query(
+    "insert into demo_sales_deals (workspace_id,account_id,title,stage) values ($1,$2,'Legacy Lost','lost')",
+    [workspace, account.id])), rejectLost);
+  await assert.rejects(as(db, who, (tx) => tx.query(
+    "update demo_sales_deals set pipeline_stage_id=$2 where id=$1", [deal.id, lost.id])), { code: "23503" });
+
+  const closed = await as(db, who, (tx) => one(tx, `update demo_sales_deals
+    set stage='lost', pipeline_stage_id=$2, lost_reason=' Budget moved '
+    where id=$1 returning lost_reason`, [deal.id, lost.id]));
+  assert.equal(closed.lost_reason, "Budget moved");
+  const page = (scope, stageId) => as(db, who, (tx) => all(tx, `select id,lost_reason from
+    demo_sales_pipeline_deal_page($1,$2,$3,'2026-12-11','',null,null,null,null,26)`,
+    [workspace, scope, stageId]));
+  assert.deepEqual(await page(pipeline.id, lost.id), [{ id: deal.id, lost_reason: "Budget moved" }]);
+  assert.ok((await page(null, null)).every((row) => row.id !== deal.id));
+  await assert.rejects(as(db, who, (tx) => tx.query("update demo_sales_deals set lost_reason=null where id=$1", [deal.id])), rejectLost);
+  const reopened = await as(db, who, (tx) => one(tx, `update demo_sales_deals
+    set stage='new',pipeline_stage_id=$2 where id=$1 returning lost_reason`, [deal.id, open.id]));
+  assert.equal(reopened.lost_reason, null);
 });
 
 test("a new lead is numbered per company and month, and goes to the AI first", async () => {

@@ -18,6 +18,25 @@ export type SalesCurrency = (typeof SALES_CURRENCIES)[number];
 
 export type DemoAccount = { id: string; name: string; industry: string | null };
 export type DemoContact = { id: string; name: string; email: string | null; job_title: string | null; account_id: string | null };
+export type DemoPipeline = { id: string; name: string };
+export type DemoPipelineStage = {
+  id: string;
+  pipeline_id: string;
+  name: string;
+  outcome: "new" | "won" | "lost";
+  position: number;
+};
+export type DemoStageOption = { id: string; label: string; dot: string; outcome: SalesStage };
+
+export function demoStageOptions(pipeline: string | null, stages: DemoPipelineStage[]): DemoStageOption[] {
+  return pipeline
+    ? stages.filter((stage) => stage.pipeline_id === pipeline).map((stage) => ({
+        id: stage.id, label: stage.name, outcome: stage.outcome,
+        dot: SALES_STAGES.find((base) => base.id === stage.outcome)?.dot ?? "bg-slate-400",
+      }))
+    : SALES_STAGES.map((stage) => ({ ...stage, outcome: stage.id }));
+}
+
 export type DemoDeal = {
   id: string;
   title: string;
@@ -28,6 +47,9 @@ export type DemoDeal = {
   currency: SalesCurrency;
   expected_close: string | null;
   owner_key: DemoSalesOwner | null;
+  pipeline_id: string | null;
+  pipeline_stage_id: string | null;
+  lost_reason: string | null;
 };
 
 export type DemoEnquiry = {

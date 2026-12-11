@@ -22,7 +22,9 @@ const recordSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("deal"), id, title: name, account_id: optionalId, contact_id: optionalId,
-    stage, currency: z.enum(SALES_CURRENCIES),
+    stage, pipeline_id: optionalId.default(""), pipeline_stage_id: optionalId.default(""),
+    lost_reason: z.string().trim().max(300).default("").transform((value) => value || null),
+    currency: z.enum(SALES_CURRENCIES),
     owner_key: z.string().refine((value) => value === "" || Object.hasOwn(DEMO_SALES_OWNERS, value), "Select a demo owner.")
       .transform((value) => value || null).optional(),
     amount: z.string().regex(/^(?:\d{1,10}(?:\.\d{1,2})?)?$/, "Enter an amount with up to two decimal places.")
@@ -77,7 +79,8 @@ export async function saveDemoDealView(input: unknown): Promise<ActionResult> {
   const { name, layout } = parsed.data;
   const filters = readDealFilters(parsed.data.filters);
   const { error } = await supabase.from("demo_sales_saved_views").insert({
-    workspace_id: workspace, name, layout, q: filters.q, stage: filters.stage,
+    workspace_id: workspace, name, layout, q: filters.q, stage: filters.pipeline ? null : filters.stage,
+    pipeline_id: filters.pipeline, pipeline_stage_id: filters.pipeline ? filters.stage : null,
     owner_filter: filters.owner, follow_up: filters.followUp,
   });
   if (error?.code === "23505") return { ok: false, error: "A saved view already uses that name." };
@@ -134,6 +137,7 @@ export async function saveDemoSalesRecord(input: unknown): Promise<ActionResult>
     ? table.update(fields).eq("id", recordId).eq("workspace_id", workspace)
     : table.insert({ ...fields, workspace_id: workspace });
   const { data, error } = await query.select("id").maybeSingle();
+  if (error?.message.includes("Enter a reason before marking a deal Lost")) return { ok: false, error: error.message };
   if (error?.code === "23503") {
     return { ok: false, error: kind === "contact" ? "Update the contact's linked deals before changing its account." : "Select a valid account and contact." };
   }
@@ -146,16 +150,46 @@ export async function saveDemoSalesRecord(input: unknown): Promise<ActionResult>
   return { ok: true };
 }
 
-export async function moveDemoDeal(dealId: string, nextStage: string): Promise<ActionResult> {
+export async function moveDemoDeal(dealId: string, target: unknown): Promise<ActionResult> {
   const { supabase, workspace } = await currentWorkspace();
-  if (!workspace || !uuid.safeParse(dealId).success || !stage.safeParse(nextStage).success) {
+  const parsed = z.object({ stage, pipeline_stage_id: uuid.nullable() }).safeParse(target);
+  if (!workspace || !uuid.safeParse(dealId).success || !parsed.success) {
     return { ok: false, error: "Choose a valid deal and stage." };
   }
-  const { data, error } = await supabase.from("demo_sales_deals").update({ stage: nextStage })
+  const { data, error } = await supabase.from("demo_sales_deals").update(parsed.data)
     .eq("id", dealId).eq("workspace_id", workspace).select("id").maybeSingle();
+  if (error?.message.includes("Enter a reason before marking a deal Lost")) return { ok: false, error: error.message };
   if (error || !data) return { ok: false, error: "Could not move the deal. Try again." };
   revalidatePath(path);
   revalidatePath(dashboardPath);
+  return { ok: true };
+}
+
+export async function addDemoPipeline(input: unknown): Promise<ActionResult> {
+  const { supabase, workspace } = await currentWorkspace();
+  const parsed = z.string().trim().min(1).max(60).safeParse(input);
+  if (!workspace || !parsed.success) return { ok: false, error: "Enter a pipeline name with up to 60 characters." };
+  if (parsed.data.toLowerCase() === "sales") return { ok: false, error: "Sales is the built-in pipeline. Choose a different name." };
+  const { error } = await supabase.from("demo_sales_pipelines").insert({ workspace_id: workspace, name: parsed.data });
+  if (error) return { ok: false, error: error.code === "23505" ? "That pipeline already exists." : "Could not add the pipeline." };
+  revalidatePath(`${path}/pipelines`);
+  revalidatePath(path);
+  return { ok: true };
+}
+
+export async function addDemoPipelineStage(input: unknown): Promise<ActionResult> {
+  const { supabase, workspace } = await currentWorkspace();
+  const parsed = z.object({
+    pipeline_id: uuid,
+    name: z.string().trim().min(1).max(60),
+    outcome: z.enum(["new", "won", "lost"]),
+    position: z.coerce.number().int().min(1).max(100),
+  }).safeParse(input);
+  if (!workspace || !parsed.success) return { ok: false, error: "Enter a stage name, type and position from 1 to 100." };
+  const { error } = await supabase.from("demo_sales_pipeline_stages").insert({ workspace_id: workspace, ...parsed.data });
+  if (error) return { ok: false, error: error.code === "23505" ? "That stage already exists in this pipeline." : "Could not add the stage." };
+  revalidatePath(`${path}/pipelines`);
+  revalidatePath(path);
   return { ok: true };
 }
 
